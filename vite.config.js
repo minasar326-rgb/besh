@@ -1,7 +1,20 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+function listAssetPaths(directory, prefix = '/assets') {
+  return readdirSync(directory, { withFileTypes: true })
+    .flatMap((entry) => {
+      const path = join(directory, entry.name);
+      const assetPath = `${prefix}/${entry.name}`;
+      return entry.isDirectory() ? listAssetPaths(path, assetPath) : [assetPath];
+    })
+    .sort();
+}
+
+let outputDirectory;
 
 export default defineConfig({
   publicDir: 'public',
@@ -10,36 +23,28 @@ export default defineConfig({
     {
       name: 'pwa-precache-manifest',
       apply: 'build',
-      generateBundle: {
-        order: 'post',
-        handler(_options, bundle) {
-          const indexFile = bundle['index.html'];
-          if (!indexFile || indexFile.type !== 'asset') {
-            throw new Error('Vite did not emit index.html for the PWA shell.');
-          }
-          const indexHtml = String(indexFile.source);
-          const assets = Object.values(bundle)
-            .filter((file) => file.fileName.startsWith('assets/') && (file.type === 'chunk' || file.type === 'asset'))
-            .map((file) => `/${file.fileName}`);
-          const workerTemplate = readFileSync(new URL('./src/pwa/sw.js', import.meta.url), 'utf8');
-          const buildId = createHash('sha256')
-            .update(indexHtml)
-            .update(JSON.stringify(assets))
-            .update(workerTemplate)
-            .digest('hex')
-            .slice(0, 12);
+      configResolved(config) {
+        outputDirectory = resolve(config.root, config.build.outDir);
+      },
+      closeBundle() {
+        const indexHtml = readFileSync(join(outputDirectory, 'index.html'), 'utf8');
+        const assets = listAssetPaths(join(outputDirectory, 'assets'));
+        const workerTemplate = readFileSync(new URL('./src/pwa/sw.js', import.meta.url), 'utf8');
+        const buildId = createHash('sha256')
+          .update(indexHtml)
+          .update(JSON.stringify(assets))
+          .update(workerTemplate)
+          .digest('hex')
+          .slice(0, 12);
 
-          this.emitFile({
-            type: 'asset',
-            fileName: 'precache-manifest.json',
-            source: JSON.stringify({ buildId, indexHtml, assets }),
-          });
-          this.emitFile({
-            type: 'asset',
-            fileName: 'sw.js',
-            source: workerTemplate.replace('__PWA_BUILD_ID__', buildId),
-          });
-        },
+        writeFileSync(
+          join(outputDirectory, 'precache-manifest.json'),
+          JSON.stringify({ buildId, indexHtml, assets }),
+        );
+        writeFileSync(
+          join(outputDirectory, 'sw.js'),
+          workerTemplate.replace('__PWA_BUILD_ID__', buildId),
+        );
       },
     },
   ],
