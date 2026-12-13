@@ -3,7 +3,7 @@ import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import {
   addDoc, collection, deleteDoc, disableNetwork, doc, enableNetwork, getDoc, getDocs,
-  serverTimestamp, setDoc, updateDoc, waitForPendingWrites,
+  onSnapshot, serverTimestamp, setDoc, updateDoc, waitForPendingWrites,
 } from 'firebase/firestore';
 
 let environment;
@@ -18,6 +18,21 @@ const validTransaction = (overrides = {}) => ({
   toWalletId: null,
   counterparty: 'عميل',
   note: '',
+  deletedAt: null,
+  createdAt: serverTimestamp(),
+  updatedAt: serverTimestamp(),
+  ...overrides,
+});
+const validWallet = (overrides = {}) => ({
+  name: 'محفظة اختبار',
+  number: '',
+  kind: 'محفظة إلكترونية',
+  color: '#0f766e',
+  initialBalanceCents: 0,
+  startDate: '2026-04-03',
+  dailyLimitCents: null,
+  monthlyLimitCents: null,
+  archivedAt: null,
   deletedAt: null,
   createdAt: serverTimestamp(),
   updatedAt: serverTimestamp(),
@@ -93,6 +108,33 @@ describe('Firestore access controls and offline/concurrent writes', () => {
     const records = await getDocs(collection(firstDevice, ...collectionPath));
     expect(records.size).toBe(2);
     expect(records.docs.reduce((sum, item) => sum + item.data().amountCents, 0)).toBe(5500);
+  });
+
+  it('syncs an optional pinned flag between devices without changing legacy wallet fields', async () => {
+    const firstDevice = environment.authenticatedContext('pinned-owner').firestore();
+    const secondDevice = environment.authenticatedContext('pinned-owner').firestore();
+    const walletPath = ['users', 'pinned-owner', 'wallets', 'pinned-wallet'];
+    const firstWallet = doc(firstDevice, ...walletPath);
+    const secondWallet = doc(secondDevice, ...walletPath);
+    await assertSucceeds(setDoc(firstWallet, validWallet({ pinned: true })));
+    expect((await getDoc(secondWallet)).data().pinned).toBe(true);
+
+    let unsubscribe = () => {};
+    const receivedUpdate = new Promise((resolve) => {
+      unsubscribe = onSnapshot(secondWallet, (snapshot) => {
+        if (snapshot.exists() && snapshot.data().pinned === false) {
+          unsubscribe();
+          resolve(true);
+        }
+      });
+    });
+    await assertSucceeds(updateDoc(firstWallet, {
+      pinned: false,
+      updatedAt: serverTimestamp(),
+    }));
+
+    await expect(receivedUpdate).resolves.toBe(true);
+    expect((await getDoc(secondWallet)).data().name).toBe('محفظة اختبار');
   });
 
   it('does not allow reading another account', async () => {

@@ -531,9 +531,10 @@ function App() {
     switch (page) {
       case 'wallets': return <WalletsPage
         wallets={wallets} data={data} selectedDate={selectedDate}
-        userId={user.uid}
+        busy={busy}
         balanceForWallet={balanceForWallet} onAdd={() => showModal('wallet')}
         onEdit={(wallet) => showModal('wallet', wallet)}
+        onTogglePin={(wallet) => withBusy(() => save('wallets', wallet.id, { pinned: wallet.pinned !== true }, wallet))}
         onArchive={(wallet) => archiveOrRestore('wallets', wallet, Boolean(wallet.archivedAt))}
         onDelete={(wallet) => softDelete('wallets', wallet)}
       />;
@@ -734,30 +735,15 @@ function WalletBalanceCard({ wallet, balance }) {
   return <div className="wallet-balance-card" style={{ '--wallet-color': tone }}><div className="wallet-card-head"><span className="wallet-color-dot" /><span>{wallet.kind || 'محفظة إلكترونية'}</span><Wallet size={19} /></div><h3>{wallet.name}</h3><span className="wallet-number" dir="ltr">{wallet.number || '—'}</span><strong className={balance != null && balance < 0 ? 'negative' : ''}>{balance == null ? '—' : formatMoney(balance)}</strong>{balance == null && <span className="wallet-number">قبل تاريخ بداية الرصيد: {wallet.startDate}</span>}</div>;
 }
 
-function WalletsPage({ wallets, data, selectedDate, userId, balanceForWallet, onAdd, onEdit, onArchive, onDelete }) {
-  const storageKey = `masareef-pinned-wallets:${userId}`;
+function WalletsPage({ wallets, data, selectedDate, busy, balanceForWallet, onAdd, onEdit, onTogglePin, onArchive, onDelete }) {
   const [query, setQuery] = useState('');
   const [listFilter, setListFilter] = useState('all');
-  const [pinnedIds, setPinnedIds] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
-      return Array.isArray(saved) ? saved.filter((id) => typeof id === 'string') : [];
-    } catch (error) {
-      console.error('تعذر قراءة المحافظ المثبتة:', error);
-      return [];
-    }
-  });
-  useEffect(() => {
-    localStorage.setItem(storageKey, JSON.stringify(pinnedIds));
-  }, [storageKey, pinnedIds]);
+  const pinnedIds = wallets.filter((wallet) => wallet.pinned === true).map((wallet) => wallet.id);
 
   const normalizedQuery = query.trim();
   const matchingWallets = filterAndSortWallets(wallets, normalizedQuery, listFilter, pinnedIds);
   const active = matchingWallets.filter((wallet) => !wallet.archivedAt);
   const archived = matchingWallets.filter((wallet) => wallet.archivedAt);
-  const togglePinned = (walletId) => setPinnedIds((current) => current.includes(walletId)
-    ? current.filter((id) => id !== walletId)
-    : [...current, walletId]);
 
   return <div className="stack-lg">
     <div className="section-heading"><div><span className="section-kicker">إدارة الحسابات</span><h2>محافظك الإلكترونية</h2></div><button className="button button-primary" onClick={onAdd}><Plus size={18} /> إضافة محفظة</button></div>
@@ -765,7 +751,7 @@ function WalletsPage({ wallets, data, selectedDate, userId, balanceForWallet, on
       <label className="search-field"><Search size={17} /><input placeholder="ابحث باسم المحفظة أو رقمها" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <label className="select-field"><Filter size={16} /><select value={listFilter} onChange={(event) => setListFilter(event.target.value)}><option value="all">كل المحافظ</option><option value="active">النشطة</option><option value="pinned">المثبتة</option><option value="archived">المؤرشفة</option></select></label>
     </div>
-    <small className="muted-text">ترتيب المحافظ المثبتة محفوظ على هذا الجهاز.</small>
+    <small className="muted-text">تثبيت المحافظ محفوظ في حسابك ومتزامن بين أجهزتك.</small>
     {active.length ? <div className="wallet-grid">{active.map((wallet) => {
       const dayIn = data.transactions.filter((tx) => !tx.deletedAt && tx.date === selectedDate && (tx.walletId === wallet.id && tx.type === 'in' || tx.toWalletId === wallet.id)).reduce((sum, tx) => sum + tx.amountCents, 0);
       const monthOut = data.transactions.filter((tx) => !tx.deletedAt && tx.date.startsWith(selectedDate.slice(0, 7)) && (tx.walletId === wallet.id && tx.type === 'out' || tx.fromWalletId === wallet.id)).reduce((sum, tx) => sum + tx.amountCents, 0);
@@ -776,10 +762,10 @@ function WalletsPage({ wallets, data, selectedDate, userId, balanceForWallet, on
           {wallet.monthlyLimitCents != null && <LimitLine label="حد الخارج الشهري" used={monthOut} limit={wallet.monthlyLimitCents} />}
           {wallet.dailyLimitCents == null && wallet.monthlyLimitCents == null && <span className="muted-text">لا توجد حدود تنبيه محددة</span>}
         </div>
-        <div className="card-actions"><button className="button button-quiet" onClick={() => togglePinned(wallet.id)} aria-label={pinnedIds.includes(wallet.id) ? 'إلغاء تثبيت المحفظة' : 'تثبيت المحفظة'}><Star size={15} fill={pinnedIds.includes(wallet.id) ? 'currentColor' : 'none'} />{pinnedIds.includes(wallet.id) ? 'مثبتة' : 'تثبيت'}</button><button className="button button-quiet" onClick={() => onEdit(wallet)}>تعديل</button><button className="button button-quiet" onClick={() => onArchive(wallet)}><Archive size={15} /> أرشفة</button><button className="icon-button danger-icon" title="نقل إلى سلة المحذوفات" onClick={() => window.confirm('سيتم إخفاء المحفظة ويمكن استرجاعها من السلة. متابعة؟') && onDelete(wallet)}><Trash2 size={17} /></button></div>
+        <div className="card-actions"><button disabled={busy} className="button button-quiet" onClick={() => onTogglePin(wallet)} aria-label={pinnedIds.includes(wallet.id) ? 'إلغاء تثبيت المحفظة' : 'تثبيت المحفظة'}><Star size={15} fill={pinnedIds.includes(wallet.id) ? 'currentColor' : 'none'} />{pinnedIds.includes(wallet.id) ? 'مثبتة' : 'تثبيت'}</button><button className="button button-quiet" onClick={() => onEdit(wallet)}>تعديل</button><button className="button button-quiet" onClick={() => onArchive(wallet)}><Archive size={15} /> أرشفة</button><button className="icon-button danger-icon" title="نقل إلى سلة المحذوفات" onClick={() => window.confirm('سيتم إخفاء المحفظة ويمكن استرجاعها من السلة. متابعة؟') && onDelete(wallet)}><Trash2 size={17} /></button></div>
       </div>;
     })}</div> : wallets.length === 0 && listFilter === 'all' && !normalizedQuery ? <EmptyState title="لا توجد محافظ نشطة" text="أضف محفظة أو أعد تفعيل محفظة مؤرشفة." action={<button className="button button-primary" onClick={onAdd}><Plus size={17} /> إضافة محفظة</button>} /> : null}
-    {archived.length > 0 && <section><div className="section-heading"><div><h2>المحافظ المؤرشفة</h2><p>يمكنك إعادتها إلى القائمة في أي وقت.</p></div></div><div className="simple-list">{archived.map((wallet) => <div className="list-row" key={wallet.id}><div><strong>{wallet.name}</strong><small>{wallet.number || 'بدون رقم'}</small></div><div className="button-row"><button className="button button-quiet" onClick={() => togglePinned(wallet.id)} aria-label={pinnedIds.includes(wallet.id) ? 'إلغاء تثبيت المحفظة' : 'تثبيت المحفظة'}><Star size={15} fill={pinnedIds.includes(wallet.id) ? 'currentColor' : 'none'} /></button><button className="button button-outline" onClick={() => onArchive(wallet)}>إلغاء الأرشفة</button></div></div>)}</div></section>}
+    {archived.length > 0 && <section><div className="section-heading"><div><h2>المحافظ المؤرشفة</h2><p>يمكنك إعادتها إلى القائمة في أي وقت.</p></div></div><div className="simple-list">{archived.map((wallet) => <div className="list-row" key={wallet.id}><div><strong>{wallet.name}</strong><small>{wallet.number || 'بدون رقم'}</small></div><div className="button-row"><button disabled={busy} className="button button-quiet" onClick={() => onTogglePin(wallet)} aria-label={pinnedIds.includes(wallet.id) ? 'إلغاء تثبيت المحفظة' : 'تثبيت المحفظة'}><Star size={15} fill={pinnedIds.includes(wallet.id) ? 'currentColor' : 'none'} /></button><button className="button button-outline" onClick={() => onArchive(wallet)}>إلغاء الأرشفة</button></div></div>)}</div></section>}
     {matchingWallets.length === 0 && (wallets.length > 0 || normalizedQuery || listFilter !== 'all') && <EmptyState title="لا توجد محافظ مطابقة" text="غيّر البحث أو الفلتر لعرض محافظ أخرى." />}
   </div>;
 }
