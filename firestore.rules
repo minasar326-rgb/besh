@@ -1,0 +1,150 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedInAs(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function validMoney(value) {
+      return value is int && value >= 0 && value <= 9007199254740991;
+    }
+
+    function validDate(value) {
+      return value is string && value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function validText(value, maxLength) {
+      return value is string && value.size() <= maxLength;
+    }
+
+    function validWallet(data) {
+      return data.keys().hasAll([
+          'name', 'number', 'kind', 'color', 'initialBalanceCents', 'startDate',
+          'dailyLimitCents', 'monthlyLimitCents', 'archivedAt', 'deletedAt', 'createdAt', 'updatedAt'
+        ])
+        && validText(data.name, 100)
+        && validText(data.number, 100)
+        && validText(data.kind, 60)
+        && validText(data.color, 20)
+        && validMoney(data.initialBalanceCents)
+        && validDate(data.startDate)
+        && (data.dailyLimitCents == null || validMoney(data.dailyLimitCents))
+        && (data.monthlyLimitCents == null || validMoney(data.monthlyLimitCents))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function validTransaction(data) {
+      return data.keys().hasAll([
+          'type', 'amountCents', 'date', 'time', 'walletId', 'fromWalletId', 'toWalletId',
+          'counterparty', 'note', 'deletedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.type in ['in', 'out', 'transfer']
+        && data.amountCents is int
+        && data.amountCents > 0
+        && data.amountCents <= 9007199254740991
+        && validDate(data.date)
+        && data.time is string
+        && data.time.matches('^[0-9]{2}:[0-9]{2}$')
+        && validText(data.counterparty, 200)
+        && validText(data.note, 2000)
+        && (data.type == 'transfer'
+          ? data.walletId == null && data.fromWalletId is string && data.toWalletId is string && data.fromWalletId != data.toWalletId
+          : data.walletId is string && data.fromWalletId == null && data.toWalletId == null)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function validCard(data) {
+      return data.keys().hasAll([
+          'name', 'number', 'color', 'initialBalanceCents', 'startDate', 'archivedAt',
+          'deletedAt', 'createdAt', 'updatedAt'
+        ])
+        && validText(data.name, 100)
+        && validText(data.number, 100)
+        && validText(data.color, 20)
+        && validMoney(data.initialBalanceCents)
+        && validDate(data.startDate)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function validCardTransaction(data) {
+      return data.keys().hasAll([
+          'cardId', 'amountCents', 'date', 'time', 'note', 'deletedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.cardId is string
+        && data.amountCents is int
+        && data.amountCents > 0
+        && data.amountCents <= 9007199254740991
+        && validDate(data.date)
+        && data.time is string
+        && data.time.matches('^[0-9]{2}:[0-9]{2}$')
+        && validText(data.note, 2000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function validOpening(data, key) {
+      return data.keys().hasAll([key, 'date', 'balanceCents', 'createdAtMillis', 'deletedAt', 'createdAt', 'updatedAt'])
+        && data[key] is string
+        && validDate(data.date)
+        && validMoney(data.balanceCents)
+        && data.createdAtMillis is int
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function validClosing(data, key) {
+      return data.keys().hasAll([key, 'date', 'actualBalanceCents', 'deletedAt', 'createdAt', 'updatedAt'])
+        && data[key] is string
+        && validDate(data.date)
+        && validMoney(data.actualBalanceCents)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/{collectionName}/{recordId} {
+      allow get, list: if signedInAs(userId);
+      allow create: if signedInAs(userId)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && (
+          (collectionName == 'wallets' && validWallet(request.resource.data))
+          || (collectionName == 'transactions' && validTransaction(request.resource.data))
+          || (collectionName == 'cards' && validCard(request.resource.data))
+          || (collectionName == 'cardTransactions' && validCardTransaction(request.resource.data))
+          || (collectionName == 'walletOpenings' && validOpening(request.resource.data, 'walletId'))
+          || (collectionName == 'cardOpenings' && validOpening(request.resource.data, 'cardId'))
+          || (collectionName == 'dailyClosings' && validClosing(request.resource.data, 'walletId'))
+          || (collectionName == 'cardClosings' && validClosing(request.resource.data, 'cardId'))
+          || (collectionName == 'auditLogs'
+            && request.resource.data.keys().hasAll(['collectionName', 'recordId', 'action', 'oldValue', 'newValue', 'deviceId', 'changedAt', 'createdAt', 'updatedAt'])
+            && request.resource.data.collectionName is string
+            && request.resource.data.recordId is string
+            && request.resource.data.action in ['create', 'update', 'restore']
+            && (request.resource.data.oldValue == null || request.resource.data.oldValue is map)
+            && (request.resource.data.newValue == null || request.resource.data.newValue is map)
+            && validText(request.resource.data.deviceId, 100)
+            && request.resource.data.changedAt == request.time)
+        );
+
+      allow update: if signedInAs(userId)
+        && collectionName != 'auditLogs'
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && (
+          (collectionName == 'wallets' && validWallet(request.resource.data))
+          || (collectionName == 'transactions' && validTransaction(request.resource.data))
+          || (collectionName == 'cards' && validCard(request.resource.data))
+          || (collectionName == 'cardTransactions' && validCardTransaction(request.resource.data))
+          || (collectionName == 'walletOpenings' && validOpening(request.resource.data, 'walletId'))
+          || (collectionName == 'cardOpenings' && validOpening(request.resource.data, 'cardId'))
+          || (collectionName == 'dailyClosings' && validClosing(request.resource.data, 'walletId'))
+          || (collectionName == 'cardClosings' && validClosing(request.resource.data, 'cardId'))
+        );
+
+      allow delete: if false;
+    }
+  }
+}

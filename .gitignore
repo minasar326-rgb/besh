@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.firebase/
+.tools/
+.npm-cache/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log

@@ -1,0 +1,1098 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity, Archive, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BadgeDollarSign,
+  Banknote, CalendarDays, Check, CircleAlert, Download, FileSpreadsheet,
+  Filter, Home, LockKeyhole, LogOut, Menu, Moon, Plus, Search, Settings, ShieldCheck, Star,
+  Sun, Trash2, Wallet, X,
+} from 'lucide-react';
+import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { auth, firebaseConfigured, googleProvider } from './firebase';
+import { buildTransactionsXlsx } from './lib/excelExport';
+import { filterAndSortWallets } from './lib/walletList';
+import {
+  calculateCardDay, calculateWalletDay, formatMoney, getCardBalanceBeforeDate,
+  getWalletBalanceBeforeDate, parseMoneyToCents, signedWalletDelta, summarizeExternalFlows,
+  validateTransaction,
+} from './lib/accounting';
+
+const today = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+const localDateTime = () => {
+  const date = new Date();
+  return `${today()}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+};
+const deviceId = () => {
+  let id = localStorage.getItem('masareef-device-id');
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem('masareef-device-id', id);
+  }
+  return id;
+};
+const visibleRecord = (record) => !record.deletedAt;
+const dateMonth = (date) => date.slice(0, 7);
+const NAV_ITEMS = [
+  { id: 'home', title: 'الرئيسية', icon: Home },
+  { id: 'wallets', title: 'المحافظ', icon: Wallet },
+  { id: 'transactions', title: 'العمليات', icon: Activity },
+  { id: 'cards', title: 'الكروت', icon: Banknote },
+  { id: 'closing', title: 'تقفيل اليوم', icon: CalendarDays },
+  { id: 'reports', title: 'التقارير', icon: FileSpreadsheet },
+  { id: 'trash', title: 'سلة المحذوفات', icon: Trash2 },
+  { id: 'settings', title: 'الإعدادات', icon: Settings },
+];
+
+function App() {
+  const [user, setUser] = useState(null);
+  const [authReady, setAuthReady] = useState(!firebaseConfigured);
+  const [data, setData] = useState({
+    wallets: [], transactions: [], cards: [], cardTransactions: [], walletOpenings: [],
+    cardOpenings: [], dailyClosings: [], cardClosings: [], auditLogs: [],
+  });
+  const [syncState, setSyncState] = useState('offline');
+  const [page, setPage] = useState('home');
+  const [selectedDate, setSelectedDate] = useState(today());
+  const [modal, setModal] = useState(null);
+  const [notice, setNotice] = useState('');
+  const [search, setSearch] = useState('');
+  const [walletFilter, setWalletFilter] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
+  const [pinLocked, setPinLocked] = useState(Boolean(localStorage.getItem('masareef-pin-hash')));
+  const [pinInput, setPinInput] = useState('');
+  const [darkMode, setDarkMode] = useState(localStorage.getItem('masareef-dark') === 'true');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
+  const [updateRegistration, setUpdateRegistration] = useState(null);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [installed, setInstalled] = useState(false);
+  const applyingUpdate = useRef(false);
+  const inspectedRegistration = useRef(null);
+
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  useEffect(() => {
+    const standalone = window.matchMedia('(display-mode: standalone)');
+    const updateInstalledState = () => setInstalled(standalone.matches || navigator.standalone === true);
+    const installable = (event) => {
+      event.preventDefault();
+      setInstallPrompt(event);
+    };
+    const appInstalled = () => {
+      setInstalled(true);
+      setInstallPrompt(null);
+    };
+    const inspectRegistration = (registration) => {
+      if (inspectedRegistration.current === registration) return;
+      inspectedRegistration.current = registration;
+      setUpdateRegistration(registration);
+      if (registration.waiting && navigator.serviceWorker.controller) setUpdateAvailable(true);
+      registration.addEventListener('updatefound', () => {
+        const worker = registration.installing;
+        if (!worker) return;
+        worker.addEventListener('statechange', () => {
+          if (worker.state === 'installed' && navigator.serviceWorker.controller) setUpdateAvailable(true);
+        });
+      });
+      registration.update().catch((error) => setNotice(`تعذر التحقق من تحديث التطبيق: ${error.message}`));
+    };
+    const workerReady = (event) => inspectRegistration(event.detail);
+    const workerError = (event) => setNotice(`تعذر تسجيل العمل دون اتصال: ${event.detail.message}`);
+    const controllerChanged = () => {
+      if (applyingUpdate.current) window.location.reload();
+    };
+
+    updateInstalledState();
+    standalone.addEventListener('change', updateInstalledState);
+    window.addEventListener('beforeinstallprompt', installable);
+    window.addEventListener('appinstalled', appInstalled);
+    window.addEventListener('masareef-sw-ready', workerReady);
+    window.addEventListener('masareef-sw-error', workerError);
+    navigator.serviceWorker?.addEventListener('controllerchange', controllerChanged);
+    navigator.serviceWorker?.ready.then(inspectRegistration).catch((error) => console.error('تعذر فحص تحديث التطبيق:', error));
+    return () => {
+      standalone.removeEventListener('change', updateInstalledState);
+      window.removeEventListener('beforeinstallprompt', installable);
+      window.removeEventListener('appinstalled', appInstalled);
+      window.removeEventListener('masareef-sw-ready', workerReady);
+      window.removeEventListener('masareef-sw-error', workerError);
+      navigator.serviceWorker?.removeEventListener('controllerchange', controllerChanged);
+    };
+  }, []);
+
+  const promptInstall = async () => {
+    if (installPrompt) {
+      try {
+        await installPrompt.prompt();
+        await installPrompt.userChoice;
+        setInstallPrompt(null);
+      } catch (error) {
+        setNotice(`تعذر فتح تثبيت التطبيق: ${error.message}`);
+      }
+      return;
+    }
+    if (isIos || !installed) setShowInstallHelp(true);
+  };
+  const applyUpdate = () => {
+    if (!updateRegistration?.waiting) return;
+    applyingUpdate.current = true;
+    updateRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+  };
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    localStorage.setItem('masareef-dark', String(darkMode));
+  }, [darkMode]);
+
+  useEffect(() => {
+    if (!firebaseConfigured) return undefined;
+    return onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setSyncState('offline');
+      return undefined;
+    }
+    setSyncState(navigator.onLine ? 'syncing' : 'offline');
+    let cancelled = false;
+    let unsubscribe;
+    import('./lib/firestoreData').then(({ listenUserData }) => {
+      if (cancelled) return;
+      unsubscribe = listenUserData(user.uid, (nextData, nextSyncState) => {
+        setData(nextData);
+        setSyncState(nextSyncState === 'pending'
+          ? navigator.onLine ? 'pending' : 'pending-offline'
+          : navigator.onLine ? nextSyncState : 'offline');
+      }, (error) => {
+        setSyncState('error');
+        setNotice(`تعذرت مزامنة البيانات: ${error.message}`);
+      });
+    }).catch((error) => {
+      if (!cancelled) {
+        setSyncState('error');
+        setNotice(`تعذر تشغيل مزامنة Firestore: ${error.message}`);
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [user]);
+
+  useEffect(() => {
+    const online = () => setSyncState((current) => current === 'pending-offline' ? 'pending' : current === 'offline' ? 'syncing' : current);
+    const offline = () => setSyncState((current) => current === 'pending' || current === 'pending-offline' ? 'pending-offline' : 'offline');
+    window.addEventListener('online', online);
+    window.addEventListener('offline', offline);
+    return () => {
+      window.removeEventListener('online', online);
+      window.removeEventListener('offline', offline);
+    };
+  }, []);
+
+  const wallets = useMemo(() => data.wallets.filter(visibleRecord), [data.wallets]);
+  const activeWallets = useMemo(() => wallets.filter((item) => !item.archivedAt), [wallets]);
+  const cards = useMemo(() => data.cards.filter(visibleRecord), [data.cards]);
+  const todayFlows = useMemo(() => summarizeExternalFlows(data.transactions, selectedDate), [data.transactions, selectedDate]);
+  const activeTransactions = useMemo(
+    () => data.transactions.filter(visibleRecord).sort((a, b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`)),
+    [data.transactions],
+  );
+  const activeCardTransactions = useMemo(
+    () => data.cardTransactions.filter(visibleRecord).sort((a, b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`)),
+    [data.cardTransactions],
+  );
+
+  const balanceForWallet = (wallet, date = selectedDate) => getWalletBalanceBeforeDate({
+    wallet,
+    date,
+    transactions: data.transactions,
+    openings: data.walletOpenings,
+    closings: data.dailyClosings,
+  });
+  const walletDay = (wallet, date = selectedDate) => {
+    const openingBalanceCents = balanceForWallet(wallet, date);
+    return openingBalanceCents == null ? null : calculateWalletDay({
+      walletId: wallet.id,
+      date,
+      openingBalanceCents,
+      transactions: data.transactions,
+    });
+  };
+  const balanceForCard = (card, date = selectedDate) => getCardBalanceBeforeDate({
+    card,
+    date,
+    transactions: data.cardTransactions,
+    openings: data.cardOpenings,
+    closings: data.cardClosings,
+  });
+  const cardDay = (card, date = selectedDate) => {
+    const openingBalanceCents = balanceForCard(card, date);
+    return openingBalanceCents == null ? null : calculateCardDay({
+      cardId: card.id,
+      date,
+      openingBalanceCents,
+      transactions: data.cardTransactions,
+    });
+  };
+
+  const save = async (collectionName, id, fields, previous) => {
+    if (!user) throw new Error('يجب تسجيل الدخول أولاً.');
+    const { saveRecord } = await import('./lib/firestoreData');
+    await saveRecord(user.uid, collectionName, id, fields, previous, deviceId(), (error) => {
+      setNotice(`تعذر رفع التغيير إلى Firestore: ${error.message}`);
+    });
+  };
+  const withBusy = async (action) => {
+    setBusy(true);
+    try {
+      await action();
+    } catch (error) {
+      setNotice(error?.message || 'تعذر حفظ التغييرات. حاول مرة أخرى.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const showModal = (type, record = null, extra = {}) => {
+    setModal({ type, record, ...extra });
+    setNotice('');
+  };
+  const closeModal = () => setModal(null);
+
+  const handleModalSave = async (form) => {
+    if (!user) return;
+    await withBusy(async () => {
+      const { type, record, date = selectedDate } = modal;
+      if (type === 'wallet') {
+        const fields = {
+          name: form.name.trim(),
+          number: form.number.trim(),
+          kind: form.kind,
+          color: form.color,
+          dailyLimitCents: form.dailyLimit ? parseMoneyToCents(form.dailyLimit) : null,
+          monthlyLimitCents: form.monthlyLimit ? parseMoneyToCents(form.monthlyLimit) : null,
+        };
+        if (!fields.name) throw new Error('اكتب اسم المحفظة.');
+        if (record) await save('wallets', record.id, fields, record);
+        else {
+          fields.initialBalanceCents = form.initialBalance ? parseMoneyToCents(form.initialBalance) : 0;
+          fields.startDate = form.startDate;
+          fields.archivedAt = null;
+          fields.deletedAt = null;
+          await save('wallets', null, fields, null);
+        }
+      } else if (type === 'card') {
+        const fields = { name: form.name.trim(), number: form.number.trim(), color: form.color };
+        if (!fields.name) throw new Error('اكتب اسم الكارت.');
+        if (record) await save('cards', record.id, fields, record);
+        else {
+          fields.initialBalanceCents = form.initialBalance ? parseMoneyToCents(form.initialBalance) : 0;
+          fields.startDate = form.startDate;
+          fields.archivedAt = null;
+          fields.deletedAt = null;
+          await save('cards', null, fields, null);
+        }
+      } else if (type === 'transaction') {
+        const [txDate, txTime] = form.dateTime.split('T');
+        const fields = {
+          type: form.type,
+          amountCents: parseMoneyToCents(form.amount),
+          date: txDate,
+          time: txTime,
+          walletId: form.type === 'transfer' ? null : form.walletId,
+          fromWalletId: form.type === 'transfer' ? form.fromWalletId : null,
+          toWalletId: form.type === 'transfer' ? form.toWalletId : null,
+          counterparty: form.counterparty.trim(),
+          note: form.note.trim(),
+        };
+        validateTransaction(fields, activeWallets);
+        const withoutPrevious = data.transactions.filter((item) => item.id !== record?.id);
+        const candidateTransactions = [...withoutPrevious, fields];
+        const affectedWalletIds = fields.type === 'transfer'
+          ? [fields.fromWalletId, fields.toWalletId]
+          : [fields.walletId];
+        const willBeNegative = affectedWalletIds.some((walletId) => {
+          const wallet = activeWallets.find((item) => item.id === walletId);
+          if (!wallet) return false;
+          const openingBalanceCents = getWalletBalanceBeforeDate({
+            wallet, date: txDate, transactions: withoutPrevious,
+            openings: data.walletOpenings, closings: data.dailyClosings,
+          });
+          return calculateWalletDay({ walletId, date: txDate, openingBalanceCents, transactions: candidateTransactions }).expectedBalanceCents < 0;
+        });
+        if (willBeNegative && !window.confirm('الرصيد المتوقع سيصبح بالسالب. هل تريد تسجيل العملية على أي حال؟')) return;
+        const exceedsLimit = affectedWalletIds.some((walletId) => {
+          const wallet = activeWallets.find((item) => item.id === walletId);
+          if (!wallet) return false;
+          const dailyIn = candidateTransactions.filter((tx) => tx.date === txDate)
+            .reduce((sum, tx) => sum + Math.max(0, signedWalletDelta(tx, walletId)), 0);
+          const monthlyOut = candidateTransactions.filter((tx) => tx.date.startsWith(txDate.slice(0, 7)))
+            .reduce((sum, tx) => sum + Math.max(0, -signedWalletDelta(tx, walletId)), 0);
+          return (wallet.dailyLimitCents != null && dailyIn > wallet.dailyLimitCents)
+            || (wallet.monthlyLimitCents != null && monthlyOut > wallet.monthlyLimitCents);
+        });
+        if (exceedsLimit && !window.confirm('تنبيه: الحركة ستتجاوز حدًا يوميًا أو شهريًا لهذه المحفظة. هل تريد تسجيلها؟')) return;
+        if (record) await save('transactions', record.id, fields, record);
+        else await save('transactions', null, { ...fields, deletedAt: null }, null);
+        const isOld = txDate < today();
+        setNotice(isOld ? 'تم الحفظ. العملية بتاريخ قديم؛ أُعيد احتساب الأرصدة المتأثرة.' : 'تم حفظ العملية.');
+      } else if (type === 'cardWithdrawal') {
+        const [txDate, txTime] = form.dateTime.split('T');
+        const amountCents = parseMoneyToCents(form.amount);
+        if (amountCents <= 0) throw new Error('مبلغ السحب يجب أن يكون أكبر من صفر.');
+        const fields = {
+          cardId: form.cardId,
+          amountCents,
+          date: txDate,
+          time: txTime,
+          note: form.note.trim(),
+        };
+        if (!fields.note) throw new Error('أضف ملاحظة توضح سبب السحب.');
+        if (!cards.some((item) => item.id === fields.cardId && !item.archivedAt)) throw new Error('اختر كارتًا نشطًا.');
+        const card = cards.find((item) => item.id === fields.cardId);
+        if (card.startDate && txDate < card.startDate) throw new Error('تاريخ السحب يسبق تاريخ بداية رصيد الكارت.');
+        const candidate = [...data.cardTransactions.filter((item) => item.id !== record?.id), fields];
+        const openingBalanceCents = getCardBalanceBeforeDate({
+          card, date: txDate, transactions: candidate.filter((item) => item !== fields),
+          openings: data.cardOpenings, closings: data.cardClosings,
+        });
+        if (calculateCardDay({ cardId: card.id, date: txDate, openingBalanceCents, transactions: candidate }).expectedBalanceCents < 0
+          && !window.confirm('السحب سيجعل رصيد الكارت بالسالب. هل تريد المتابعة؟')) return;
+        if (record) await save('cardTransactions', record.id, fields, record);
+        else await save('cardTransactions', null, { ...fields, deletedAt: null }, null);
+      } else if (type === 'opening') {
+        const isCard = modal.recordType === 'card';
+        if (record.startDate && date < record.startDate) throw new Error('تاريخ الرصيد يسبق تاريخ بداية الحساب.');
+        const collectionName = isCard ? 'cardOpenings' : 'walletOpenings';
+        const key = isCard ? 'cardId' : 'walletId';
+        await save(collectionName, null, {
+          [key]: record.id,
+          date,
+          balanceCents: parseMoneyToCents(form.balance),
+          createdAtMillis: Date.now(),
+          deletedAt: null,
+        }, null);
+      } else if (type === 'closing') {
+        const isCard = modal.recordType === 'card';
+        if (record.startDate && date < record.startDate) throw new Error('لا يمكن تقفيل يوم يسبق تاريخ بداية الحساب.');
+        const collectionName = isCard ? 'cardClosings' : 'dailyClosings';
+        const key = isCard ? 'cardId' : 'walletId';
+        const previous = (isCard ? data.cardClosings : data.dailyClosings)
+          .find((item) => item[key] === record.id && item.date === date);
+        const actualBalanceCents = parseMoneyToCents(form.actualBalance);
+        const fields = { [key]: record.id, date, actualBalanceCents, deletedAt: null };
+        if (previous) await save(collectionName, previous.id, fields, previous);
+        else await save(collectionName, `${record.id}_${date}`, fields, null);
+      }
+      setModal(null);
+    });
+  };
+
+  const archiveOrRestore = (collectionName, record, archived) => withBusy(() => save(
+    collectionName,
+    record.id,
+    { archivedAt: archived ? null : new Date().toISOString() },
+    record,
+  ));
+  const softDelete = (collectionName, record) => withBusy(() => save(
+    collectionName, record.id, { deletedAt: new Date().toISOString() }, record,
+  ));
+  const restore = (collectionName, record) => withBusy(() => save(
+    collectionName, record.id, { deletedAt: null }, record,
+  ));
+
+  const signIn = async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      setNotice(`تعذر تسجيل الدخول بجوجل: ${error.message}`);
+    }
+  };
+  const unlock = async (event) => {
+    event.preventDefault();
+    try {
+      const saved = JSON.parse(localStorage.getItem('masareef-pin-hash'));
+      const salt = Uint8Array.from(saved.salt.match(/.{2}/g), (byte) => parseInt(byte, 16));
+      const value = await derivePinHash(pinInput, salt);
+      if (value === saved.hash) {
+        setPinLocked(false);
+        setPinInput('');
+        setNotice('');
+      } else {
+        setNotice('الرقم السري غير صحيح.');
+      }
+    } catch (error) {
+      setNotice(`تعذر التحقق من الرقم السري المحفوظ: ${error.message}`);
+    }
+  };
+  const setPin = async (pin) => {
+    if (!/^\d{4,6}$/.test(pin)) throw new Error('اختر رقمًا سريًا من 4 إلى 6 أرقام.');
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const saltHex = Array.from(salt, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const value = await derivePinHash(pin, salt);
+    localStorage.setItem('masareef-pin-hash', JSON.stringify({ salt: saltHex, hash: value }));
+    setPinLocked(false);
+  };
+
+  const exportBackup = () => {
+    if (syncState !== 'synced' && !window.confirm('البيانات لم تتأكد مزامنتها بالكامل؛ قد تكون النسخة غير مكتملة. هل تريد تصدير البيانات المتاحة على هذا الجهاز؟')) return;
+    const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), syncStateAtExport: syncState, data }, null, 2)], { type: 'application/json' });
+    downloadBlob(blob, `masareef-backup-${today()}.json`);
+  };
+  const restoreBackup = async (file) => {
+    if (!file) return;
+    await withBusy(async () => {
+      if (syncState !== 'synced') throw new Error('انتظر اكتمال المزامنة قبل الاسترجاع.');
+      const hasData = Object.values(data).some((list) => list.length > 0);
+      if (hasData) throw new Error('الاسترجاع متاح لحساب فارغ فقط؛ صدّر بيانات الحساب أولًا لتفادي استبدال أو تكرار السجلات.');
+      const backup = JSON.parse(await file.text());
+      if (backup.version !== 1 || !backup.data || typeof backup.data !== 'object') throw new Error('ملف النسخة الاحتياطية غير صالح.');
+      const allowed = ['wallets', 'transactions', 'cards', 'cardTransactions', 'walletOpenings', 'cardOpenings', 'dailyClosings', 'cardClosings', 'auditLogs'];
+      const items = [];
+      for (const collectionName of allowed) {
+        const list = backup.data[collectionName] || [];
+        if (!Array.isArray(list)) throw new Error(`بيانات ${collectionName} غير صالحة.`);
+        for (const record of list) {
+          if (!record.id || typeof record.id !== 'string') throw new Error('أحد السجلات لا يحتوي على معرّف.');
+          const { id, createdAt, updatedAt, ...fields } = record;
+          items.push({ collectionName, id, fields });
+        }
+      }
+      const { saveBatch } = await import('./lib/firestoreData');
+      await saveBatch(user.uid, items, deviceId());
+      setNotice(`تم استرجاع ${items.length} سجلًا إلى الحساب.`);
+    });
+  };
+  const exportExcel = async (transactionsToExport = activeTransactions, cardTransactionsToExport = []) => {
+    const rows = [
+      ...transactionsToExport.map((tx) => ({
+        date: tx.date,
+        time: tx.time,
+        type: tx.type === 'in' ? 'داخل' : tx.type === 'out' ? 'خارج' : 'تحويل داخلي',
+        wallet: tx.type === 'transfer'
+          ? `${wallets.find((wallet) => wallet.id === tx.fromWalletId)?.name || '؟'} ← ${wallets.find((wallet) => wallet.id === tx.toWalletId)?.name || '؟'}`
+          : wallets.find((wallet) => wallet.id === tx.walletId)?.name || 'محفظة مؤرشفة',
+        amountCents: tx.amountCents,
+        amount: tx.amountCents / 100,
+        counterparty: tx.counterparty || '',
+        note: tx.note || '',
+      })),
+      ...cardTransactionsToExport.map((tx) => ({
+        date: tx.date,
+        time: tx.time,
+        type: 'سحب كارت',
+        wallet: cards.find((card) => card.id === tx.cardId)?.name || 'كارت مؤرشف',
+        amountCents: tx.amountCents,
+        amount: tx.amountCents / 100,
+        counterparty: '',
+        note: tx.note || '',
+      })),
+    ];
+    try {
+      const buffer = buildTransactionsXlsx(rows);
+      downloadBlob(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `masareef-${today()}.xlsx`);
+    } catch (error) {
+      setNotice(`تعذر تصدير Excel: ${error.message}`);
+    }
+  };
+
+  if (!firebaseConfigured) {
+    return <SetupRequired installAction={<PwaAction isIos={isIos} installed={installed} onInstall={promptInstall} />} />;
+  }
+  if (!authReady) return <div className="loading-screen">جارٍ تحميل الحساب…</div>;
+  if (!user) return <>
+    <SignIn onSignIn={signIn} notice={notice} installAction={<PwaAction isIos={isIos} installed={installed} onInstall={promptInstall} />} />
+    {updateAvailable && <UpdatePrompt onApply={applyUpdate} />}
+    {showInstallHelp && <InstallHelpModal onClose={() => setShowInstallHelp(false)} />}
+  </>;
+  if (pinLocked) return (
+    <div className="lock-screen">
+      <form className="lock-card" onSubmit={unlock}>
+        <div className="brand-mark"><LockKeyhole size={27} /></div>
+        <h1>التطبيق مقفول</h1>
+        <p>أدخل الرقم السري المحفوظ على هذا الجهاز.</p>
+        <input autoFocus type="password" inputMode="numeric" maxLength="6" value={pinInput} onChange={(event) => setPinInput(event.target.value)} />
+        {notice && <p className="error-text">{notice}</p>}
+        <button className="button button-primary full-width">فتح التطبيق</button>
+        <button type="button" className="text-button" onClick={() => signOut(auth)}>تسجيل الخروج</button>
+      </form>
+    </div>
+  );
+
+  const renderContent = () => {
+    switch (page) {
+      case 'wallets': return <WalletsPage
+        wallets={wallets} data={data} selectedDate={selectedDate}
+        userId={user.uid}
+        balanceForWallet={balanceForWallet} onAdd={() => showModal('wallet')}
+        onEdit={(wallet) => showModal('wallet', wallet)}
+        onArchive={(wallet) => archiveOrRestore('wallets', wallet, Boolean(wallet.archivedAt))}
+        onDelete={(wallet) => softDelete('wallets', wallet)}
+      />;
+      case 'transactions': return <TransactionsPage
+        transactions={activeTransactions} wallets={wallets} search={search} setSearch={setSearch}
+        walletFilter={walletFilter} setWalletFilter={setWalletFilter} dateFilter={dateFilter} setDateFilter={setDateFilter}
+        onAdd={(type) => showModal('transaction', null, { initialType: type })}
+        onEdit={(tx) => showModal('transaction', tx)}
+        onDelete={(tx) => softDelete('transactions', tx)}
+      />;
+      case 'cards': return <CardsPage
+        cards={cards} cardTransactions={activeCardTransactions} balanceForCard={balanceForCard}
+        onAdd={() => showModal('card')} onEdit={(card) => showModal('card', card)}
+        onWithdraw={(card) => showModal('cardWithdrawal', null, { cardId: card.id })}
+        onEditWithdrawal={(tx) => showModal('cardWithdrawal', tx)}
+        onDeleteWithdrawal={(tx) => softDelete('cardTransactions', tx)}
+        onOpening={(card) => showModal('opening', card, { recordType: 'card', date: selectedDate, initialBalanceCents: balanceForCard(card) })}
+        onArchive={(card) => archiveOrRestore('cards', card, Boolean(card.archivedAt))}
+        onDelete={(card) => softDelete('cards', card)}
+      />;
+      case 'closing': return <ClosingPage
+        wallets={activeWallets} cards={cards.filter((item) => !item.archivedAt)} data={data}
+        selectedDate={selectedDate} setSelectedDate={setSelectedDate}
+        walletDay={walletDay} cardDay={cardDay} onOpening={(record, recordType) => showModal('opening', record, {
+          recordType, date: selectedDate,
+          initialBalanceCents: recordType === 'card' ? balanceForCard(record) : balanceForWallet(record),
+        })}
+        onClose={(record, recordType) => {
+          const isCard = recordType === 'card';
+          const closing = (isCard ? data.cardClosings : data.dailyClosings)
+            .find((item) => item[isCard ? 'cardId' : 'walletId'] === record.id && item.date === selectedDate);
+          const expected = isCard ? cardDay(record).expectedBalanceCents : walletDay(record).expectedBalanceCents;
+          showModal('closing', record, { recordType, date: selectedDate, actualBalanceCents: closing?.actualBalanceCents ?? expected });
+        }}
+      />;
+      case 'reports': return <ReportsPage
+        transactions={activeTransactions} wallets={wallets} cards={cards} cardTransactions={activeCardTransactions}
+        search={search} setSearch={setSearch} walletFilter={walletFilter} setWalletFilter={setWalletFilter}
+        dateFilter={dateFilter} setDateFilter={setDateFilter} onExcel={exportExcel}
+      />;
+      case 'trash': return <TrashPage data={data} wallets={wallets} onRestore={restore} />;
+      case 'settings': return <SettingsPage
+        darkMode={darkMode} setDarkMode={setDarkMode} onExport={exportBackup}
+        onRestoreFile={restoreBackup} user={user} onSignOut={() => signOut(auth)} onSetPin={setPin}
+        hasPin={Boolean(localStorage.getItem('masareef-pin-hash'))} onLock={() => setPinLocked(true)}
+      />;
+      default: return <HomePage
+        wallets={activeWallets} cards={cards.filter((card) => !card.archivedAt)}
+        transactions={activeTransactions} flows={todayFlows} selectedDate={selectedDate}
+        setSelectedDate={setSelectedDate} balanceForWallet={balanceForWallet} balanceForCard={balanceForCard}
+        onQuickAdd={(type) => showModal('transaction', null, { initialType: type })}
+        onAddWallet={() => showModal('wallet')}
+      />;
+    }
+  };
+
+  return (
+    <div className="app-shell">
+      <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
+        <div className="sidebar-brand">
+          <div className="brand-mark"><Wallet size={23} /></div>
+          <div><strong>مصروفي</strong><small>إدارة فلوسك بوضوح</small></div>
+          <button className="icon-button mobile-only" aria-label="إغلاق القائمة" onClick={() => setMenuOpen(false)}><X size={20} /></button>
+        </div>
+        <nav className="side-nav">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return <button key={item.id} className={`nav-item ${page === item.id ? 'nav-active' : ''}`} onClick={() => { setPage(item.id); setMenuOpen(false); }}>
+              <Icon size={19} /><span>{item.title}</span>{item.id === 'trash' && data.transactions.filter((tx) => tx.deletedAt).length > 0 && <span className="nav-count">{data.transactions.filter((tx) => tx.deletedAt).length}</span>}
+            </button>;
+          })}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="profile-mini"><div className="avatar">{(user.displayName || 'م').slice(0, 1)}</div><div className="profile-copy"><strong>{user.displayName || 'حسابي'}</strong><small>{user.email}</small></div></div>
+        </div>
+      </aside>
+      <div className="main-column">
+        <header className="topbar">
+          <button className="icon-button mobile-only" aria-label="فتح القائمة" onClick={() => setMenuOpen(true)}><Menu size={21} /></button>
+          <div><p className="eyebrow">{new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full' }).format(new Date(`${selectedDate}T12:00:00`))}</p><h1>{NAV_ITEMS.find((item) => item.id === page)?.title}</h1></div>
+          <div className="topbar-actions">
+            <SyncBadge state={syncState} />
+            {!installed && <PwaAction isIos={isIos} installed={installed} onInstall={promptInstall} compact />}
+            {updateAvailable && <button className="button button-update" onClick={applyUpdate}><Download size={15} /> تحديث جاهز</button>}
+            <button className="icon-button" aria-label={darkMode ? 'الوضع الفاتح' : 'الوضع الليلي'} onClick={() => setDarkMode(!darkMode)}>{darkMode ? <Sun size={19} /> : <Moon size={19} />}</button>
+            <button className="avatar top-avatar" title={user.displayName || ''} onClick={() => setPage('settings')}>{(user.displayName || 'م').slice(0, 1)}</button>
+          </div>
+        </header>
+        {notice && <div className="notice" role="status"><CircleAlert size={18} /><span>{notice}</span><button aria-label="إغلاق التنبيه" onClick={() => setNotice('')}><X size={17} /></button></div>}
+        {updateAvailable && <UpdatePrompt onApply={applyUpdate} />}
+        <main className="page-content">{renderContent()}</main>
+      </div>
+      <nav className="mobile-nav" aria-label="التنقل الرئيسي">
+        {NAV_ITEMS.slice(0, 5).map((item) => {
+          const Icon = item.icon;
+          return <button key={item.id} className={page === item.id ? 'mobile-nav-active' : ''} onClick={() => setPage(item.id)}><Icon size={19} /><span>{item.title}</span></button>;
+        })}
+        <button onClick={() => setMenuOpen(true)}><Menu size={19} /><span>المزيد</span></button>
+      </nav>
+      {menuOpen && <button className="scrim" aria-label="إغلاق القائمة" onClick={() => setMenuOpen(false)} />}
+      {modal &&       <Modal
+      modal={modal}       wallets={activeWallets} cards={cards.filter((item) => !item.archivedAt)} busy={busy} onClose={closeModal} onSave={handleModalSave}
+      />}
+      {showInstallHelp && <InstallHelpModal onClose={() => setShowInstallHelp(false)} />}
+    </div>
+  );
+}
+
+function SetupRequired({ installAction }) {
+  return <div className="auth-page"><div className="auth-card">
+    <div className="brand-mark"><Wallet size={26} /></div><h1>إعداد Firebase مطلوب</h1>
+    <p>أضف بيانات مشروع Firebase إلى ملف <code>.env</code> ثم أعد تشغيل التطبيق. لن نخزن بيانات مالية في وضع تجريبي غير متزامن.</p>
+    <ol><li>انسخ <code>.env.example</code> إلى <code>.env</code>.</li><li>املأ مفاتيح مشروع Firebase ثم فعّل تسجيل Google وCloud Firestore.</li><li>راجع ملف README لإعداد القواعد والنسخ الاحتياطي.</li></ol>
+    {installAction}
+  </div></div>;
+}
+
+function SignIn({ onSignIn, notice, installAction }) {
+  return <div className="auth-page"><div className="auth-card">
+    <div className="brand-mark"><Wallet size={27} /></div><h1>أهلاً بك في مصروفي</h1>
+    <p>تابع محافظك وعملياتك اليومية بأمان، مع مزامنة بين أجهزتك.</p>
+    {notice && <p className="error-text">{notice}</p>}
+    <button className="button button-primary full-width" onClick={onSignIn}><GoogleMark /> الدخول باستخدام Google</button>
+    <small className="privacy-note"><ShieldCheck size={15} /> بياناتك خاصة بحسابك ولا يطلع عليها غيرك.</small>
+    {installAction}
+  </div></div>;
+}
+
+function PwaAction({ isIos, installed, onInstall, compact = false }) {
+  if (installed) return null;
+  return <button className={`button button-install ${compact ? 'button-install-compact' : ''}`} aria-label={isIos ? 'تعليمات تثبيت التطبيق على آيفون' : 'تثبيت تطبيق مصروفي'} title={isIos ? 'تعليمات التثبيت على آيفون' : 'تثبيت التطبيق'} onClick={onInstall}>
+    <Download size={compact ? 15 : 17} />{isIos ? 'طريقة التثبيت' : 'ثبّت التطبيق'}
+  </button>;
+}
+
+function InstallHelpModal({ onClose }) {
+  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <section className="install-help-card" role="dialog" aria-modal="true" aria-labelledby="install-help-title">
+      <div className="modal-header"><h2 id="install-help-title">تثبيت مصروفي</h2><button className="icon-button" aria-label="إغلاق" onClick={onClose}><X size={20} /></button></div>
+      <div className="install-help-content">
+        <div className="install-platform"><strong>على iPhone أو iPad</strong><ol><li>افتح الموقع في متصفح Safari.</li><li>اضغط زر المشاركة <b>⤴</b>.</li><li>اختر «إضافة إلى الشاشة الرئيسية»، ثم «إضافة».</li></ol></div>
+        <div className="install-platform"><strong>على Chrome أو Edge</strong><p>اضغط «ثبّت التطبيق» إذا ظهر في شريط العنوان، أو افتح قائمة المتصفح واختر «تثبيت مصروفي» / «Apps → Install this site as an app».</p></div>
+        <p className="modal-hint">بعد التثبيت، افتح التطبيق من أيقونة مصروفي. الصفحات والبيانات المخزنة محليًا تظل متاحة دون اتصال، وتُزامن تغييرات Firestore عند رجوع الإنترنت.</p>
+      </div>
+      <div className="modal-footer"><button className="button button-primary" onClick={onClose}>حسنًا</button></div>
+    </section>
+  </div>;
+}
+
+function UpdatePrompt({ onApply }) {
+  return <div className="update-prompt" role="status"><div><strong>في نسخة جديدة من مصروفي</strong><small>حدّث الآن لفتح النسخة الأحدث.</small></div><button className="button button-primary" onClick={onApply}>تحديث الآن</button></div>;
+}
+
+function SyncBadge({ state }) {
+  const text = state === 'synced' ? 'متزامن'
+    : state === 'pending-offline' ? 'أوفلاين · لسه مترفعش'
+      : state === 'pending' ? 'لسه مترفعش'
+        : state === 'syncing' ? 'جارٍ المزامنة'
+          : state === 'error' ? 'تعذرت المزامنة' : 'أوفلاين';
+  return <span className={`sync-badge sync-${state}`} title={state === 'offline' ? 'البيانات المعروضة من التخزين المحلي وقد تحتاج اتصالًا للمزامنة' : ''}><i />{text}</span>;
+}
+
+function HomePage({ wallets, cards, transactions, flows, selectedDate, setSelectedDate, balanceForWallet, balanceForCard, onQuickAdd, onAddWallet }) {
+  const walletBalances = wallets.map((wallet) => balanceForWallet(wallet)).filter(Number.isSafeInteger);
+  const cardBalances = cards.map((card) => balanceForCard(card)).filter(Number.isSafeInteger);
+  const walletBalance = walletBalances.length === wallets.length ? formatMoney(walletBalances.reduce((sum, balance) => sum + balance, 0)) : 'غير متاح';
+  const cardBalance = cardBalances.length === cards.length ? formatMoney(cardBalances.reduce((sum, balance) => sum + balance, 0)) : 'غير متاح';
+  return <div className="stack-lg">
+    <div className="welcome-row"><div><h2>أهلاً، خلّينا نراجع حساباتك</h2><p>كل حركة واضحة، وكل رصيد محسوب بالقروش.</p></div><label className="date-picker"><CalendarDays size={17} /><input type="date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value)} /></label></div>
+    <section className="summary-grid">
+      <SummaryCard title="رصيد المحافظ" value={walletBalance} icon={Wallet} tone="teal" caption={`${walletBalances.length} من ${wallets.length} محفظة لها رصيد بتاريخ ${selectedDate}`} />
+      <SummaryCard title="داخل التاريخ المحدد" value={formatMoney(flows.incomingCents)} icon={ArrowDownLeft} tone="green" caption="لا يشمل التحويلات الداخلية" />
+      <SummaryCard title="خارج التاريخ المحدد" value={formatMoney(flows.outgoingCents)} icon={ArrowUpRight} tone="red" caption="لا يشمل التحويلات الداخلية" />
+      <SummaryCard title="رصيد الكروت" value={cardBalance} icon={Banknote} tone="purple" caption={`${cardBalances.length} من ${cards.length} كارت لها رصيد بتاريخ ${selectedDate}`} />
+    </section>
+    <section className="quick-actions">
+      <div><div><span className="section-kicker">إضافة سريعة</span><h2>سجّل حركة جديدة</h2></div>
+        <div className="quick-buttons">
+          <button className="quick-button quick-in" onClick={() => onQuickAdd('in')}><ArrowDownLeft size={20} /><span>داخل</span><small>استلام أو تغذية</small></button>
+          <button className="quick-button quick-out" onClick={() => onQuickAdd('out')}><ArrowUpRight size={20} /><span>خارج</span><small>تحويل أو دفع</small></button>
+          <button className="quick-button quick-transfer" onClick={() => onQuickAdd('transfer')}><ArrowLeftRight size={20} /><span>تحويل بين محافظي</span><small>بدون مضاعفة الإجمالي</small></button>
+        </div>
+      </div>
+    </section>
+    <div className="section-heading"><div><span className="section-kicker">حساباتك</span><h2>المحافظ النشطة</h2></div><button className="button button-outline" onClick={onAddWallet}><Plus size={17} /> محفظة جديدة</button></div>
+    {wallets.length ? <div className="wallet-grid">{wallets.map((wallet) => <WalletBalanceCard key={wallet.id} wallet={wallet} balance={balanceForWallet(wallet)} />)}</div> : <EmptyState title="لسه مفيش محافظ" text="أضف أول محفظة عشان تبدأ تسجيل معاملاتك." />}
+    <div className="section-heading"><div><span className="section-kicker">آخر الحركات</span><h2>العمليات الأخيرة</h2></div></div>
+    <TransactionList transactions={transactions.slice(0, 5)} wallets={wallets} />
+  </div>;
+}
+
+function SummaryCard({ title, value, icon: Icon, tone, caption }) {
+  return <div className="summary-card"><div className={`summary-icon tone-${tone}`}><Icon size={20} /></div><span>{title}</span><strong>{value}</strong><small>{caption}</small></div>;
+}
+
+function WalletBalanceCard({ wallet, balance }) {
+  const tone = wallet.color || '#0f766e';
+  return <div className="wallet-balance-card" style={{ '--wallet-color': tone }}><div className="wallet-card-head"><span className="wallet-color-dot" /><span>{wallet.kind || 'محفظة إلكترونية'}</span><Wallet size={19} /></div><h3>{wallet.name}</h3><span className="wallet-number" dir="ltr">{wallet.number || '—'}</span><strong className={balance != null && balance < 0 ? 'negative' : ''}>{balance == null ? '—' : formatMoney(balance)}</strong>{balance == null && <span className="wallet-number">قبل تاريخ بداية الرصيد: {wallet.startDate}</span>}</div>;
+}
+
+function WalletsPage({ wallets, data, selectedDate, userId, balanceForWallet, onAdd, onEdit, onArchive, onDelete }) {
+  const storageKey = `masareef-pinned-wallets:${userId}`;
+  const [query, setQuery] = useState('');
+  const [listFilter, setListFilter] = useState('all');
+  const [pinnedIds, setPinnedIds] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
+      return Array.isArray(saved) ? saved.filter((id) => typeof id === 'string') : [];
+    } catch (error) {
+      console.error('تعذر قراءة المحافظ المثبتة:', error);
+      return [];
+    }
+  });
+  useEffect(() => {
+    localStorage.setItem(storageKey, JSON.stringify(pinnedIds));
+  }, [storageKey, pinnedIds]);
+
+  const normalizedQuery = query.trim();
+  const matchingWallets = filterAndSortWallets(wallets, normalizedQuery, listFilter, pinnedIds);
+  const active = matchingWallets.filter((wallet) => !wallet.archivedAt);
+  const archived = matchingWallets.filter((wallet) => wallet.archivedAt);
+  const togglePinned = (walletId) => setPinnedIds((current) => current.includes(walletId)
+    ? current.filter((id) => id !== walletId)
+    : [...current, walletId]);
+
+  return <div className="stack-lg">
+    <div className="section-heading"><div><span className="section-kicker">إدارة الحسابات</span><h2>محافظك الإلكترونية</h2></div><button className="button button-primary" onClick={onAdd}><Plus size={18} /> إضافة محفظة</button></div>
+    <div className="filter-bar wallet-filter-bar">
+      <label className="search-field"><Search size={17} /><input placeholder="ابحث باسم المحفظة أو رقمها" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+      <label className="select-field"><Filter size={16} /><select value={listFilter} onChange={(event) => setListFilter(event.target.value)}><option value="all">كل المحافظ</option><option value="active">النشطة</option><option value="pinned">المثبتة</option><option value="archived">المؤرشفة</option></select></label>
+    </div>
+    <small className="muted-text">ترتيب المحافظ المثبتة محفوظ على هذا الجهاز.</small>
+    {active.length ? <div className="wallet-grid">{active.map((wallet) => {
+      const dayIn = data.transactions.filter((tx) => !tx.deletedAt && tx.date === selectedDate && (tx.walletId === wallet.id && tx.type === 'in' || tx.toWalletId === wallet.id)).reduce((sum, tx) => sum + tx.amountCents, 0);
+      const monthOut = data.transactions.filter((tx) => !tx.deletedAt && tx.date.startsWith(selectedDate.slice(0, 7)) && (tx.walletId === wallet.id && tx.type === 'out' || tx.fromWalletId === wallet.id)).reduce((sum, tx) => sum + tx.amountCents, 0);
+      return <div className="wallet-manage-card" key={wallet.id}>
+        <WalletBalanceCard wallet={wallet} balance={balanceForWallet(wallet)} />
+        <div className="limit-list">
+          {wallet.dailyLimitCents != null && <LimitLine label="حد الداخل اليومي" used={dayIn} limit={wallet.dailyLimitCents} />}
+          {wallet.monthlyLimitCents != null && <LimitLine label="حد الخارج الشهري" used={monthOut} limit={wallet.monthlyLimitCents} />}
+          {wallet.dailyLimitCents == null && wallet.monthlyLimitCents == null && <span className="muted-text">لا توجد حدود تنبيه محددة</span>}
+        </div>
+        <div className="card-actions"><button className="button button-quiet" onClick={() => togglePinned(wallet.id)} aria-label={pinnedIds.includes(wallet.id) ? 'إلغاء تثبيت المحفظة' : 'تثبيت المحفظة'}><Star size={15} fill={pinnedIds.includes(wallet.id) ? 'currentColor' : 'none'} />{pinnedIds.includes(wallet.id) ? 'مثبتة' : 'تثبيت'}</button><button className="button button-quiet" onClick={() => onEdit(wallet)}>تعديل</button><button className="button button-quiet" onClick={() => onArchive(wallet)}><Archive size={15} /> أرشفة</button><button className="icon-button danger-icon" title="نقل إلى سلة المحذوفات" onClick={() => window.confirm('سيتم إخفاء المحفظة ويمكن استرجاعها من السلة. متابعة؟') && onDelete(wallet)}><Trash2 size={17} /></button></div>
+      </div>;
+    })}</div> : wallets.length === 0 && listFilter === 'all' && !normalizedQuery ? <EmptyState title="لا توجد محافظ نشطة" text="أضف محفظة أو أعد تفعيل محفظة مؤرشفة." action={<button className="button button-primary" onClick={onAdd}><Plus size={17} /> إضافة محفظة</button>} /> : null}
+    {archived.length > 0 && <section><div className="section-heading"><div><h2>المحافظ المؤرشفة</h2><p>يمكنك إعادتها إلى القائمة في أي وقت.</p></div></div><div className="simple-list">{archived.map((wallet) => <div className="list-row" key={wallet.id}><div><strong>{wallet.name}</strong><small>{wallet.number || 'بدون رقم'}</small></div><div className="button-row"><button className="button button-quiet" onClick={() => togglePinned(wallet.id)} aria-label={pinnedIds.includes(wallet.id) ? 'إلغاء تثبيت المحفظة' : 'تثبيت المحفظة'}><Star size={15} fill={pinnedIds.includes(wallet.id) ? 'currentColor' : 'none'} /></button><button className="button button-outline" onClick={() => onArchive(wallet)}>إلغاء الأرشفة</button></div></div>)}</div></section>}
+    {matchingWallets.length === 0 && (wallets.length > 0 || normalizedQuery || listFilter !== 'all') && <EmptyState title="لا توجد محافظ مطابقة" text="غيّر البحث أو الفلتر لعرض محافظ أخرى." />}
+  </div>;
+}
+
+function LimitLine({ label, used, limit }) {
+  const percent = limit > 0 ? Math.min(100, used / limit * 100) : 0;
+  return <div className="limit-line"><div><span>{label}</span><strong className={used > limit ? 'negative' : ''}>{formatMoney(used)} / {formatMoney(limit)}</strong></div><div className="progress-track"><span className={used > limit ? 'progress-danger' : ''} style={{ width: `${percent}%` }} /></div>{used > limit && <small className="warning-text">تم تجاوز الحد المحدد</small>}</div>;
+}
+
+function TransactionsPage({ transactions, wallets, search, setSearch, walletFilter, setWalletFilter, dateFilter, setDateFilter, onAdd, onEdit, onDelete }) {
+  const filtered = transactions.filter((tx) => {
+    const needle = search.toLocaleLowerCase('ar');
+    const matchesText = !needle || `${tx.counterparty || ''} ${tx.note || ''}`.toLocaleLowerCase('ar').includes(needle);
+    const matchesWallet = !walletFilter || tx.walletId === walletFilter || tx.fromWalletId === walletFilter || tx.toWalletId === walletFilter;
+    return matchesText && matchesWallet && (!dateFilter || tx.date === dateFilter);
+  });
+  return <div className="stack-lg">
+    <div className="section-heading"><div><span className="section-kicker">دفتر الحركات</span><h2>كل العمليات</h2></div><div className="button-row"><button className="button button-in" onClick={() => onAdd('in')}><ArrowDownLeft size={17} /> داخل</button><button className="button button-out" onClick={() => onAdd('out')}><ArrowUpRight size={17} /> خارج</button><button className="button button-outline" onClick={() => onAdd('transfer')}><ArrowLeftRight size={17} /> تحويل</button></div></div>
+    <div className="filter-bar"><label className="search-field"><Search size={17} /><input placeholder="ابحث بالاسم أو الملاحظة" value={search} onChange={(event) => setSearch(event.target.value)} /></label><label className="select-field"><Filter size={16} /><select value={walletFilter} onChange={(event) => setWalletFilter(event.target.value)}><option value="">كل المحافظ</option>{wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}</select></label><input className="plain-date" type="date" value={dateFilter} onChange={(event) => setDateFilter(event.target.value)} /><button className="button button-quiet" onClick={() => { setSearch(''); setWalletFilter(''); setDateFilter(''); }}>مسح الفلاتر</button></div>
+    <TransactionList transactions={filtered} wallets={wallets} onEdit={onEdit} onDelete={onDelete} showActions tableMode />
+  </div>;
+}
+
+function TransactionList({ transactions, wallets, onEdit, onDelete, showActions = false, tableMode = false }) {
+  if (!transactions.length) return <EmptyState title="لا توجد عمليات بعد" text="ستظهر هنا كل الحركات المسجلة." />;
+  const walletName = (id) => wallets.find((wallet) => wallet.id === id)?.name || 'محفظة محذوفة أو مؤرشفة';
+  return <div className={`transaction-list ${tableMode ? 'transaction-list-table' : ''}`}>
+    {tableMode && <div className="transaction-table-head"><span aria-hidden="true" /><span>العملية</span><span>المحفظة</span><span>المبلغ والتاريخ</span><span>{showActions ? 'إجراءات' : ''}</span></div>}
+    {transactions.map((tx) => {
+    const transfer = tx.type === 'transfer';
+    const incoming = tx.type === 'in';
+    const walletDescription = transfer
+      ? `${walletName(tx.fromWalletId)} ← ${walletName(tx.toWalletId)}`
+      : walletName(tx.walletId);
+    return <article className="transaction-row" key={tx.id}>
+      <div className={`transaction-type-icon ${transfer ? 'type-transfer' : incoming ? 'type-in' : 'type-out'}`}>{transfer ? <ArrowLeftRight size={18} /> : incoming ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}</div>
+      <div className="transaction-main"><strong>{transfer ? 'تحويل بين محافظي' : tx.counterparty || (incoming ? 'مبلغ داخل' : 'مصروف أو تحويل')}</strong><span>{transfer ? 'تحويل داخلي' : incoming ? 'داخل' : 'خارج'}{tx.note ? ` • ${tx.note}` : ''}</span></div>
+      <div className="transaction-wallet">{walletDescription}</div>
+      <div className="transaction-meta"><strong className={transfer ? '' : incoming ? 'positive' : 'negative'}>{incoming ? '+' : transfer ? '' : '−'}{formatMoney(tx.amountCents)}</strong><small>{tx.date} · {tx.time}</small></div>
+      {showActions && <div className="row-actions"><button className="icon-button" title="تعديل" onClick={() => onEdit(tx)}><Settings size={16} /></button><button className="icon-button danger-icon" title="إخفاء العملية" onClick={() => window.confirm('سيتم إخفاء العملية وإعادة احتساب الرصيد. متابعة؟') && onDelete(tx)}><Trash2 size={16} /></button></div>}
+    </article>;
+  })}</div>;
+}
+
+function CardsPage({ cards, cardTransactions, balanceForCard, onAdd, onEdit, onWithdraw, onEditWithdrawal, onDeleteWithdrawal, onOpening, onArchive, onDelete }) {
+  const active = cards.filter((card) => !card.archivedAt);
+  const archived = cards.filter((card) => card.archivedAt);
+  return <div className="stack-lg">
+    <div className="section-heading"><div><span className="section-kicker">أرصدة مستقلة</span><h2>الكروت النقدية</h2><p>سجّل السحب فقط، وأضف ملاحظة توضح سبب كل حركة.</p></div><button className="button button-primary" onClick={onAdd}><Plus size={18} /> إضافة كارت</button></div>
+    {active.length ? <div className="wallet-grid">{active.map((card) => {
+      const balance = balanceForCard(card);
+      return <div className="wallet-manage-card" key={card.id}>
+      <div className="card-balance" style={{ '--wallet-color': card.color || '#7c3aed' }}><div><span>رصيد الكارت</span><Banknote size={19} /></div><h3>{card.name}</h3><strong className={balance != null && balance < 0 ? 'negative' : ''}>{balance == null ? '—' : formatMoney(balance)}</strong>{balance == null && <span className="wallet-number">قبل تاريخ بداية الرصيد: {card.startDate}</span>}</div>
+      <div className="card-actions card-actions-wrap"><button className="button button-primary" onClick={() => onWithdraw(card)}><ArrowUpRight size={16} /> تسجيل سحب</button><button className="button button-quiet" onClick={() => onOpening(card)}>رصيد بداية اليوم</button><button className="button button-quiet" onClick={() => onEdit(card)}>تعديل</button><button className="button button-quiet" onClick={() => onArchive(card)}>أرشفة</button><button className="icon-button danger-icon" title="نقل للسلة" onClick={() => window.confirm('سيتم إخفاء الكارت ويمكن استرجاعه من السلة. متابعة؟') && onDelete(card)}><Trash2 size={17} /></button></div>
+    </div>;
+    })}</div> : <EmptyState title="لا توجد كروت" text="أضف كارتًا لتسجيل رصيده وسحوباته بشكل منفصل." />}
+    <div className="section-heading"><div><span className="section-kicker">سجل مستقل</span><h2>آخر السحوبات</h2></div></div>
+    {archived.length > 0 && <section><div className="section-heading"><div><h2>الكروت المؤرشفة</h2></div></div><div className="simple-list">{archived.map((card) => <div className="list-row" key={card.id}><div><strong>{card.name}</strong><small>{card.number || 'بدون رقم'}</small></div><button className="button button-outline" onClick={() => onArchive(card)}>إلغاء الأرشفة</button></div>)}</div></section>}
+    {cardTransactions.length ? <div className="transaction-list">{cardTransactions.slice(0, 10).map((tx) => <article className="transaction-row" key={tx.id}><div className="transaction-type-icon type-out"><ArrowUpRight size={18} /></div><div className="transaction-main"><strong>{cards.find((card) => card.id === tx.cardId)?.name || 'كارت غير نشط'}</strong><span>{tx.note || 'بدون ملاحظة'}</span></div><div className="transaction-meta"><strong className="negative">−{formatMoney(tx.amountCents)}</strong><small>{tx.date} · {tx.time}</small></div><div className="row-actions"><button className="icon-button" title="تعديل السحب" onClick={() => onEditWithdrawal(tx)}><Settings size={16} /></button><button className="icon-button danger-icon" title="إخفاء السحب" onClick={() => window.confirm('سيتم إخفاء السحب وإعادة احتساب الرصيد. متابعة؟') && onDeleteWithdrawal(tx)}><Trash2 size={16} /></button></div></article>)}</div> : <p className="muted-text">لم يتم تسجيل سحوبات بعد.</p>}
+  </div>;
+}
+
+function ClosingPage({ wallets, cards, data, selectedDate, setSelectedDate, walletDay, cardDay, onOpening, onClose }) {
+  const walletTotals = wallets.reduce((total, wallet) => {
+    const day = walletDay(wallet);
+    if (!day) return total;
+    return { opening: total.opening + day.openingBalanceCents, incoming: total.incoming + day.incomingCents, outgoing: total.outgoing + day.outgoingCents, expected: total.expected + day.expectedBalanceCents };
+  }, { opening: 0, incoming: 0, outgoing: 0, expected: 0 });
+  const cardTotals = cards.reduce((total, card) => {
+    const day = cardDay(card);
+    if (!day) return total;
+    return { opening: total.opening + day.openingBalanceCents, withdrawn: total.withdrawn + day.withdrawnCents, expected: total.expected + day.expectedBalanceCents };
+  }, { opening: 0, withdrawn: 0, expected: 0 });
+  return <div className="stack-lg">
+    <div className="section-heading"><div><span className="section-kicker">مراجعة الأرصدة</span><h2>تقفيل اليوم</h2><p>التحويلات بين محافظك داخلة في حساب رصيد كل محفظة.</p></div><label className="date-picker"><CalendarDays size={17} /><input type="date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value)} /></label></div>
+    <section className="closing-panel"><div className="closing-title"><Wallet size={20} /><div><h3>المحافظ الإلكترونية</h3><span>الداخل والخارج يشملان التحويلات بين المحافظ.</span></div></div>
+      <div className="table-scroll"><table><thead><tr><th>المحفظة</th><th>أول اليوم</th><th>داخل</th><th>خارج</th><th>المفروض</th><th>الفعلي</th><th>الفرق</th><th></th></tr></thead><tbody>
+        {wallets.map((wallet) => {
+          const day = walletDay(wallet);
+          if (!day) return <tr key={wallet.id}><td><strong>{wallet.name}</strong></td><td colSpan="7" className="muted-text">قبل تاريخ بداية الرصيد ({wallet.startDate})</td></tr>;
+          const close = data.dailyClosings.find((item) => item.walletId === wallet.id && item.date === selectedDate);
+          const actual = close?.actualBalanceCents;
+          const variance = actual == null ? null : actual - day.expectedBalanceCents;
+          return <tr key={wallet.id}><td data-label="المحفظة"><strong>{wallet.name}</strong></td><td data-label="أول اليوم">{formatMoney(day.openingBalanceCents)}</td><td data-label="داخل" className="positive">+{formatMoney(day.incomingCents)}</td><td data-label="خارج" className="negative">−{formatMoney(day.outgoingCents)}</td><td data-label="المفروض"><strong>{formatMoney(day.expectedBalanceCents)}</strong></td><td data-label="الفعلي">{actual == null ? '—' : formatMoney(actual)}</td><td data-label="الفرق">{variance == null ? <span className="muted-text">غير مقفول</span> : <Variance value={variance} />}</td><td data-label="إجراءات"><div className="table-actions"><button className="text-button" onClick={() => onOpening(wallet, 'wallet')}>بداية</button><button className="button button-small button-outline" onClick={() => onClose(wallet, 'wallet')}>{actual == null ? 'تقفيل' : 'تعديل الفعلي'}</button></div></td></tr>;
+        })}
+      </tbody><tfoot><tr><th data-label="المحافظ">الإجمالي</th><th data-label="أول اليوم">{formatMoney(walletTotals.opening)}</th><th data-label="داخل">{formatMoney(walletTotals.incoming)}</th><th data-label="خارج">{formatMoney(walletTotals.outgoing)}</th><th data-label="المفروض">{formatMoney(walletTotals.expected)}</th><th data-label="الفعلي والفرق" colSpan="3">—</th></tr></tfoot></table></div>
+      {wallets.length === 0 && <EmptyState title="أضف محفظة للبدء" text="سيظهر ملخص المحافظ هنا." />}
+    </section>
+    <section className="closing-panel"><div className="closing-title"><Banknote size={20} /><div><h3>الكروت — حساب منفصل</h3><span>السحب فقط يؤثر على رصيد الكارت.</span></div></div>
+      <div className="table-scroll"><table><thead><tr><th>الكارت</th><th>أول اليوم</th><th>السحوبات</th><th>المفروض</th><th>الفعلي</th><th>الفرق</th><th></th></tr></thead><tbody>
+        {cards.map((card) => {
+          const day = cardDay(card);
+          if (!day) return <tr key={card.id}><td><strong>{card.name}</strong></td><td colSpan="6" className="muted-text">قبل تاريخ بداية الرصيد ({card.startDate})</td></tr>;
+          const close = data.cardClosings.find((item) => item.cardId === card.id && item.date === selectedDate);
+          const variance = close ? close.actualBalanceCents - day.expectedBalanceCents : null;
+          return <tr key={card.id}><td data-label="الكارت"><strong>{card.name}</strong></td><td data-label="أول اليوم">{formatMoney(day.openingBalanceCents)}</td><td data-label="السحوبات" className="negative">−{formatMoney(day.withdrawnCents)}</td><td data-label="المفروض"><strong>{formatMoney(day.expectedBalanceCents)}</strong></td><td data-label="الفعلي">{close ? formatMoney(close.actualBalanceCents) : '—'}</td><td data-label="الفرق">{variance == null ? <span className="muted-text">غير مقفول</span> : <Variance value={variance} />}</td><td data-label="إجراءات"><div className="table-actions"><button className="text-button" onClick={() => onOpening(card, 'card')}>بداية</button><button className="button button-small button-outline" onClick={() => onClose(card, 'card')}>{close ? 'تعديل الفعلي' : 'تقفيل'}</button></div></td></tr>;
+        })}
+      </tbody><tfoot><tr><th data-label="الكروت">الإجمالي</th><th data-label="أول اليوم">{formatMoney(cardTotals.opening)}</th><th data-label="السحوبات">{formatMoney(cardTotals.withdrawn)}</th><th data-label="المفروض">{formatMoney(cardTotals.expected)}</th><th data-label="تنبيه" colSpan="3">مستقل عن المحافظ</th></tr></tfoot></table></div>
+      {cards.length === 0 && <p className="muted-text">لا توجد كروت مضافة.</p>}
+    </section>
+  </div>;
+}
+
+function Variance({ value }) {
+  if (value === 0) return <span className="variance-good"><Check size={14} /> مظبوط</span>;
+  return <span className={value < 0 ? 'variance-short' : 'variance-over'}>{value < 0 ? 'عجز ' : 'زيادة '}{formatMoney(Math.abs(value))}</span>;
+}
+
+function ReportsPage({ transactions, wallets, cards, cardTransactions, search, setSearch, walletFilter, setWalletFilter, dateFilter, setDateFilter, onExcel }) {
+  const [month, setMonth] = useState(dateMonth(today()));
+  const selectedTransactions = transactions.filter((tx) => tx.date.startsWith(month))
+    .filter((tx) => (!search || `${tx.counterparty || ''} ${tx.note || ''}`.toLocaleLowerCase('ar').includes(search.toLocaleLowerCase('ar'))))
+    .filter((tx) => !walletFilter || tx.walletId === walletFilter || tx.fromWalletId === walletFilter || tx.toWalletId === walletFilter)
+    .filter((tx) => !dateFilter || tx.date === dateFilter);
+  const selectedCardTransactions = cardTransactions.filter((tx) => tx.date.startsWith(month))
+    .filter((tx) => (!search || `${tx.note || ''}`.toLocaleLowerCase('ar').includes(search.toLocaleLowerCase('ar'))))
+    .filter((tx) => !dateFilter || tx.date === dateFilter);
+  const summary = selectedTransactions.reduce((sum, tx) => {
+    if (tx.type === 'in') sum.in += tx.amountCents;
+    if (tx.type === 'out') sum.out += tx.amountCents;
+    if (tx.type === 'transfer') sum.transfers += tx.amountCents;
+    return sum;
+  }, { in: 0, out: 0, transfers: 0 });
+  const cardSpent = selectedCardTransactions.reduce((sum, tx) => sum + tx.amountCents, 0);
+  return <div className="stack-lg report-print-area">
+    <div className="section-heading no-print"><div><span className="section-kicker">ملخصات واضحة</span><h2>التقارير</h2></div><div className="button-row"><button className="button button-outline" onClick={() => onExcel(selectedTransactions, selectedCardTransactions)}><FileSpreadsheet size={17} /> تصدير Excel</button><button className="button button-primary" onClick={() => window.print()}><Download size={17} /> حفظ PDF / طباعة</button></div></div>
+    <div className="report-heading"><h1>تقرير مصروفي</h1><p>تقرير شهر {month} · تم إنشاؤه {today()}</p></div>
+    <div className="report-filters no-print"><label>الشهر<input type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></label><label className="search-field"><Search size={17} /><input placeholder="بحث بالاسم أو الملاحظة" value={search} onChange={(event) => setSearch(event.target.value)} /></label><label className="select-field"><Filter size={16} /><select value={walletFilter} onChange={(event) => setWalletFilter(event.target.value)}><option value="">كل المحافظ</option>{wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}</select></label><label>يوم محدد<input type="date" value={dateFilter} onChange={(event) => setDateFilter(event.target.value)} /></label></div>
+    <div className="summary-grid report-summary"><SummaryCard title="إجمالي الداخل الخارجي" value={formatMoney(summary.in)} icon={ArrowDownLeft} tone="green" caption="لا يشمل التحويلات الداخلية" /><SummaryCard title="إجمالي الخارج الخارجي" value={formatMoney(summary.out)} icon={ArrowUpRight} tone="red" caption="لا يشمل التحويلات الداخلية" /><SummaryCard title="تحويلات داخلية" value={formatMoney(summary.transfers)} icon={ArrowLeftRight} tone="teal" caption="مستبعدة من إجمالي التدفق" /><SummaryCard title="سحوبات الكروت" value={formatMoney(cardSpent)} icon={Banknote} tone="purple" caption={`${cards.length} كارت`} /></div>
+    <div className="section-heading"><div><h2>تفاصيل العمليات</h2><p>{selectedTransactions.length} عملية في النتائج</p></div></div>
+    <TransactionList transactions={selectedTransactions} wallets={wallets} tableMode />
+    <div className="section-heading"><div><h2>سحوبات الكروت</h2><p>{selectedCardTransactions.length} سحب في النتائج</p></div></div>
+    {selectedCardTransactions.length ? <div className="transaction-list">{selectedCardTransactions.map((tx) => <article className="transaction-row" key={tx.id}><div className="transaction-type-icon type-out"><ArrowUpRight size={18} /></div><div className="transaction-main"><strong>{cards.find((card) => card.id === tx.cardId)?.name || 'كارت مؤرشف'}</strong><span>{tx.note || 'بدون ملاحظة'}</span></div><div className="transaction-meta"><strong className="negative">−{formatMoney(tx.amountCents)}</strong><small>{tx.date} · {tx.time}</small></div></article>)}</div> : <p className="muted-text">لا توجد سحوبات مطابقة للفلاتر.</p>}
+  </div>;
+}
+
+function TrashPage({ data, wallets, onRestore }) {
+  const collections = [
+    ['wallets', 'المحافظ', data.wallets], ['transactions', 'العمليات', data.transactions],
+    ['cards', 'الكروت', data.cards], ['cardTransactions', 'سحوبات الكروت', data.cardTransactions],
+  ];
+  const deleted = collections.flatMap(([collectionName, title, records]) => records.filter((record) => record.deletedAt).map((record) => ({ collectionName, title, record })));
+  const auditLogs = [...data.auditLogs].sort((a, b) => timestampMillis(b.changedAt) - timestampMillis(a.changedAt));
+  const collectionTitles = { wallets: 'محفظة', transactions: 'عملية', cards: 'كارت', cardTransactions: 'سحب كارت', dailyClosings: 'تقفيل محفظة', cardClosings: 'تقفيل كارت', walletOpenings: 'رصيد بداية محفظة', cardOpenings: 'رصيد بداية كارت' };
+  return <div className="stack-lg"><div className="section-heading"><div><span className="section-kicker">استرجاع آمن</span><h2>سلة المحذوفات</h2><p>العناصر مخفية فقط ولم تُحذف نهائيًا.</p></div></div>
+    {deleted.length ? <div className="simple-list">{deleted.map(({ collectionName, title, record }) => <div className="list-row" key={`${collectionName}-${record.id}`}><div><strong>{record.name || record.counterparty || record.note || title}</strong><small>{title} {record.date ? `• ${record.date}` : ''} {record.amountCents ? `• ${formatMoney(record.amountCents)}` : ''}</small></div><button className="button button-outline" onClick={() => onRestore(collectionName, record)}>استرجاع</button></div>)}</div> : <EmptyState title="السلة فارغة" text="العمليات المخفية ستظهر هنا ويمكن استرجاعها." />}
+    <section><div className="section-heading"><div><span className="section-kicker">سجل تدقيق إضافي</span><h2>سجل التعديلات</h2><p>سجل append-only؛ يتضمن القديم والجديد ووقت الخادم والجهاز.</p></div></div>
+      {auditLogs.length ? <div className="audit-list">{auditLogs.slice(0, 100).map((entry) => <details className="audit-entry" key={entry.id}><summary><span><strong>{entry.action === 'create' ? 'إضافة' : entry.action === 'restore' ? 'استرجاع' : 'تعديل'} {collectionTitles[entry.collectionName] || entry.collectionName}</strong><small>{formatTimestamp(entry.changedAt)} · الجهاز {entry.deviceId || 'غير معروف'}</small></span><code>{entry.recordId}</code></summary><div className="audit-values"><div><strong>قبل</strong><pre>{JSON.stringify(entry.oldValue, null, 2) ?? 'null'}</pre></div><div><strong>بعد</strong><pre>{JSON.stringify(entry.newValue, null, 2) ?? 'null'}</pre></div></div></details>)}</div> : <p className="muted-text">لا توجد تعديلات مسجلة بعد.</p>}
+    </section>
+  </div>;
+}
+
+function timestampMillis(timestamp) {
+  if (timestamp?.toMillis) return timestamp.toMillis();
+  if (timestamp?.seconds) return timestamp.seconds * 1000;
+  return 0;
+}
+
+function formatTimestamp(timestamp) {
+  if (timestamp?.toDate) return new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp.toDate());
+  return 'وقت غير متاح';
+}
+
+function SettingsPage({ darkMode, setDarkMode, onExport, onRestoreFile, user, onSignOut, onSetPin, hasPin, onLock }) {
+  const [pin, setPinValue] = useState('');
+  const [pinConfirmation, setPinConfirmation] = useState('');
+  const [pinMessage, setPinMessage] = useState('');
+  return <div className="stack-lg">
+    <div className="section-heading"><div><span className="section-kicker">تفضيلات وحماية</span><h2>الإعدادات والنسخ الاحتياطي</h2></div></div>
+    <section className="settings-card"><div className="settings-item"><div className="settings-icon"><Moon size={19} /></div><div><strong>الوضع الليلي</strong><small>تفضيل محفوظ على هذا الجهاز.</small></div><button className={`toggle ${darkMode ? 'toggle-on' : ''}`} aria-label="تبديل الوضع الليلي" onClick={() => setDarkMode(!darkMode)}><span /></button></div>
+      <div className="settings-item"><div className="settings-icon"><LockKeyhole size={19} /></div><div><strong>قفل برقم سري</strong><small>{hasPin ? 'مفعّل على هذا الجهاز فقط.' : 'رقم سري محلي؛ لا يستبدل حماية حساب Google.'}</small></div></div>
+      <form className="pin-form" onSubmit={async (event) => { event.preventDefault(); try { if (pin !== pinConfirmation) throw new Error('الرقمان السريان غير متطابقين.'); await onSetPin(pin); setPinValue(''); setPinConfirmation(''); setPinMessage('تم تحديث قفل هذا الجهاز.'); } catch (error) { setPinMessage(error.message); } }}>
+        <input type="password" inputMode="numeric" minLength="4" maxLength="6" placeholder="رقم سري من 4 إلى 6 أرقام" value={pin} onChange={(event) => setPinValue(event.target.value)} />
+        <input type="password" inputMode="numeric" minLength="4" maxLength="6" placeholder="تأكيد الرقم السري" value={pinConfirmation} onChange={(event) => setPinConfirmation(event.target.value)} />
+        <button className="button button-outline">حفظ الرقم السري</button>{pinMessage && <small>{pinMessage}</small>}
+      </form>
+      {hasPin && <button className="button button-outline" onClick={onLock}><LockKeyhole size={16} /> قفل التطبيق الآن</button>}
+    </section>
+    <section className="settings-card"><div className="section-heading"><div><h3>نسخ بيانات الحساب</h3><p>النسخة تشمل سجلات الحساب التي تم تحميلها على هذا الجهاز.</p></div></div><div className="button-row"><button className="button button-primary" onClick={onExport}><Download size={17} /> تصدير نسخة JSON</button><label className="button button-outline file-button"><Plus size={17} /> استرجاع لحساب فارغ<input type="file" accept="application/json,.json" onChange={(event) => { onRestoreFile(event.target.files?.[0]); event.target.value = ''; }} /></label></div><p className="warning-text">احتفظ بنسخة خارج الجهاز. الاسترجاع متاح للحساب الفارغ فقط لتجنب تكرار أو استبدال العمليات.</p></section>
+    <section className="settings-card"><div className="settings-item"><div className="avatar">{(user.displayName || 'م').slice(0, 1)}</div><div><strong>{user.displayName}</strong><small>{user.email}</small></div><button className="button button-quiet" onClick={onSignOut}><LogOut size={17} /> تسجيل الخروج</button></div></section>
+  </div>;
+}
+
+function Modal({ modal, wallets, cards, busy, onClose, onSave }) {
+  const { type, record, initialType, cardId, recordType, date = today(), initialBalanceCents, actualBalanceCents } = modal;
+  const isWallet = type === 'wallet';
+  const isCard = type === 'card';
+  const isTransaction = type === 'transaction';
+  const isWithdrawal = type === 'cardWithdrawal';
+  const isOpening = type === 'opening';
+  const isClosing = type === 'closing';
+  const title = isWallet ? record ? 'تعديل المحفظة' : 'إضافة محفظة'
+    : isCard ? record ? 'تعديل الكارت' : 'إضافة كارت'
+      : isTransaction ? record ? 'تعديل العملية' : 'إضافة عملية'
+        : isWithdrawal ? 'تسجيل سحب من كارت'
+          : isOpening ? `تعديل رصيد بداية ${recordType === 'card' ? 'الكارت' : 'المحفظة'}`
+            : 'تقفيل اليوم';
+  const [form, setForm] = useState(() => {
+    if (isWallet || isCard) return {
+      name: record?.name || '', number: record?.number || '',
+      kind: record?.kind || 'محفظة إلكترونية', color: record?.color || (isWallet ? '#0f766e' : '#7c3aed'),
+      dailyLimit: record?.dailyLimitCents != null ? (record.dailyLimitCents / 100).toFixed(2) : '',
+      monthlyLimit: record?.monthlyLimitCents != null ? (record.monthlyLimitCents / 100).toFixed(2) : '',
+      initialBalance: '', startDate: record?.startDate || today(),
+    };
+    if (isTransaction) {
+      const dt = record ? `${record.date}T${record.time}` : localDateTime();
+      return {
+        type: record?.type || initialType || 'in', amount: record ? (record.amountCents / 100).toFixed(2) : '',
+        dateTime: dt, walletId: record?.walletId || wallets[0]?.id || '',
+        fromWalletId: record?.fromWalletId || wallets[0]?.id || '',
+        toWalletId: record?.toWalletId || wallets.find((item) => item.id !== wallets[0]?.id)?.id || '',
+        counterparty: record?.counterparty || '', note: record?.note || '',
+      };
+    }
+    if (isWithdrawal) return {
+      cardId: record?.cardId || cardId || '',
+      amount: record ? (record.amountCents / 100).toFixed(2) : '',
+      dateTime: record ? `${record.date}T${record.time}` : localDateTime(),
+      note: record?.note || '',
+    };
+    return {
+      balance: ((initialBalanceCents ?? 0) / 100).toFixed(2),
+      actualBalance: actualBalanceCents == null ? '' : (actualBalanceCents / 100).toFixed(2),
+    };
+  });
+  const [error, setError] = useState('');
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  const submit = async (event) => {
+    event.preventDefault();
+    setError('');
+    if (isOpening || isClosing) {
+      const field = isClosing ? 'actualBalance' : 'balance';
+      if (isClosing && !form.actualBalance) return setError('اكتب الرصيد الفعلي.');
+      if (isOpening && !form.balance) return setError('اكتب رصيد بداية اليوم.');
+    }
+    try {
+      await onSave(form);
+    } catch (saveError) {
+      setError(saveError.message);
+    }
+  };
+  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <form className="modal-card" onSubmit={submit} onKeyDown={(event) => {
+      if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type !== 'color') {
+        event.preventDefault();
+        event.currentTarget.requestSubmit();
+      }
+    }}>
+      <div className="modal-header"><h2>{title}</h2><button type="button" className="icon-button" onClick={onClose}><X size={20} /></button></div>
+      <div className="modal-body">
+        {(isWallet || isCard) && <>
+          <Field label={isWallet ? 'اسم المحفظة' : 'اسم الكارت'}><input autoFocus required value={form.name} onChange={(event) => set('name', event.target.value)} placeholder={isWallet ? 'مثال: محفظة الشغل' : 'مثال: كارت المكتب'} /></Field>
+          <Field label="الرقم (اختياري)"><input value={form.number} onChange={(event) => set('number', event.target.value)} inputMode="numeric" placeholder="رقم الهاتف أو آخر أرقام الكارت" /></Field>
+          {isWallet && <Field label="نوع المحفظة"><select value={form.kind} onChange={(event) => set('kind', event.target.value)}><option>محفظة إلكترونية</option><option>حساب بنكي</option><option>نقدي</option><option>أخرى</option></select></Field>}
+          <Field label="لون التمييز"><input className="color-input" type="color" value={form.color} onChange={(event) => set('color', event.target.value)} /></Field>
+          {!record && <Field label="رصيد البداية (جنيه)"><input inputMode="decimal" value={form.initialBalance} onChange={(event) => set('initialBalance', event.target.value)} placeholder="0.00" /></Field>}
+          {!record && <><Field label="تاريخ رصيد البداية"><input type="date" max={today()} required value={form.startDate} onChange={(event) => set('startDate', event.target.value)} /></Field><p className="modal-hint">الرصيد المدخل هو الرصيد في هذا التاريخ؛ لا تُسجّل حركات أقدم منه.</p></>}
+          {isWallet && <div className="form-grid"><Field label="حد الداخل اليومي (اختياري)"><input inputMode="decimal" value={form.dailyLimit} onChange={(event) => set('dailyLimit', event.target.value)} placeholder="0.00" /></Field><Field label="حد الخارج الشهري (اختياري)"><input inputMode="decimal" value={form.monthlyLimit} onChange={(event) => set('monthlyLimit', event.target.value)} placeholder="0.00" /></Field></div>}
+        </>}
+        {isTransaction && <>
+          <Field label="نوع العملية"><select value={form.type} onChange={(event) => set('type', event.target.value)}><option value="in">داخل — استلام أو تغذية</option><option value="out">خارج — تحويل أو دفع</option><option value="transfer">تحويل بين محافظي</option></select></Field>
+          <Field label="المبلغ بالجنيه"><input autoFocus required inputMode="decimal" value={form.amount} onChange={(event) => set('amount', event.target.value)} placeholder="0.00" /></Field>
+          {form.type === 'transfer' ? <div className="form-grid"><Field label="من محفظة"><select value={form.fromWalletId} onChange={(event) => set('fromWalletId', event.target.value)}>{wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}</select></Field><Field label="إلى محفظة"><select value={form.toWalletId} onChange={(event) => set('toWalletId', event.target.value)}>{wallets.filter((wallet) => wallet.id !== form.fromWalletId).map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}</select></Field></div>
+            : <Field label="المحفظة"><select value={form.walletId} onChange={(event) => set('walletId', event.target.value)}>{wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}</select></Field>}
+          <Field label="التاريخ والوقت"><input type="datetime-local" value={form.dateTime} onChange={(event) => set('dateTime', event.target.value)} required /></Field>
+          <Field label="اسم الطرف الآخر (اختياري)"><input value={form.counterparty} onChange={(event) => set('counterparty', event.target.value)} placeholder="مثال: محمد" /></Field>
+          <Field label="ملاحظة"><textarea value={form.note} onChange={(event) => set('note', event.target.value)} placeholder="مثال: تحويل باسم فلان" rows="3" /></Field>
+        </>}
+        {isWithdrawal && <>
+          <Field label="الكارت"><select value={form.cardId} onChange={(event) => set('cardId', event.target.value)}>{cards.map((card) => <option key={card.id} value={card.id}>{card.name}</option>)}</select></Field>
+          <Field label="مبلغ السحب بالجنيه"><input autoFocus required inputMode="decimal" value={form.amount} onChange={(event) => set('amount', event.target.value)} placeholder="0.00" /></Field>
+          <Field label="التاريخ والوقت"><input type="datetime-local" value={form.dateTime} onChange={(event) => set('dateTime', event.target.value)} /></Field>
+          <Field label="ملاحظة السحب"><textarea required value={form.note} onChange={(event) => set('note', event.target.value)} placeholder="سبب السحب" rows="3" /></Field>
+        </>}
+        {isOpening && <><p className="modal-hint">سيُسجّل هذا كتعديل محفوظ في سجل المراجعة، ويؤثر على رصيد الأيام التالية.</p><Field label="رصيد بداية اليوم بالجنيه"><input autoFocus required inputMode="decimal" value={form.balance} onChange={(event) => set('balance', event.target.value)} placeholder="0.00" /></Field></>}
+        {isClosing && <><p className="modal-hint">الرصيد المتوقع محسوب من رصيد البداية والحركات المسجلة. اكتب المبلغ الفعلي الموجود.</p><Field label="الرصيد الفعلي بالجنيه"><input autoFocus required inputMode="decimal" value={form.actualBalance} onChange={(event) => set('actualBalance', event.target.value)} placeholder="0.00" /></Field></>}
+        {error && <p className="error-text">{error}</p>}
+      </div>
+      <div className="modal-footer"><small className="keyboard-hint">Enter للحفظ</small><button type="button" className="button button-quiet" onClick={onClose}>إلغاء</button><button disabled={busy} className="button button-primary">{busy ? 'جارٍ الحفظ…' : 'حفظ'}</button></div>
+    </form>
+  </div>;
+}
+
+function Field({ label, children }) {
+  return <label className="field"><span>{label}</span>{children}</label>;
+}
+
+function EmptyState({ title, text, action }) {
+  return <div className="empty-state"><div className="empty-icon"><BadgeDollarSign size={23} /></div><strong>{title}</strong><p>{text}</p>{action}</div>;
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+async function derivePinHash(pin, salt) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: 210000, hash: 'SHA-256' },
+    key,
+    256,
+  );
+  return Array.from(new Uint8Array(bits), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function GoogleMark() {
+  return <svg aria-hidden="true" viewBox="0 0 48 48" width="18" height="18"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94a11.05 11.05 0 0 1-4.8 7.24l7.73 6C44.38 38.03 47 31.92 47 24.55Z"/><path fill="#FBBC05" d="M10.53 28.59a14.4 14.4 0 0 1 0-9.18l-7.98-6.19a23.95 23.95 0 0 0 0 21.56l7.98-6.19Z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.9-5.8l-7.74-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z"/></svg>;
+}
+
+export default App;
