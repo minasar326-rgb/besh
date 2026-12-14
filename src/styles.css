@@ -197,6 +197,17 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
 .machine-stats span { display: block; color: #899499; font-size: 9px; }
 .machine-stats strong { display: block; margin-top: 3px; font-size: 11px; overflow-wrap: anywhere; }
 .quick-client { color: #7650bb; }
+.backup-banner { display: flex; align-items: center; gap: 13px; padding: 14px 16px; border: 1px solid #f0d99f; border-radius: 14px; background: #fffaf0; }
+.backup-banner-icon { width: 37px; height: 37px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 11px; background: #fdf0d5; color: #a47212; }
+.backup-banner-copy { min-width: 0; flex: 1; }
+.backup-banner-copy strong { display: block; color: #6c5522; font-size: 12px; }
+.backup-banner-copy span { display: block; margin-top: 3px; color: #8a7a52; font-size: 10px; line-height: 1.8; }
+.nav-dot { width: 7px; height: 7px; margin-right: 4px; border-radius: 50%; background: #d08a1a; }
+.dark .backup-banner { background: #3a321f; border-color: #695627; }
+.dark .backup-banner-copy strong { color: #f2daa2; }
+.dark .backup-banner-copy span { color: #cbb98d; }
+.dark .backup-banner-icon { background: #4a3f24; color: #f0cf8a; }
+
 .dark .inventory-input, .dark .machine-stats > div { background: #202e32; border-color: #344448; color: #dbe5e6; }
 .dark .inventory-net { background: #202d30; }
 .dark .inventory-movements { border-color: #2c393d; }
@@ -205,6 +216,11 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
   .machine-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .inventory-input { width: 96px; }
   .inventory-list .list-row { flex-wrap: wrap; }
+  .backup-banner { flex-wrap: wrap; }
+  .backup-banner .button-row { width: 100%; }
+  .backup-banner .button-row .button { flex: 1; }
+  .backup-item { flex-wrap: wrap; }
+  .backup-item .button { width: 100%; }
 }
 
 @media (max-width: 1050px) {

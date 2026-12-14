@@ -5,8 +5,8 @@ import {
   FileSpreadsheet, Filter, HandCoins, Home, LockKeyhole, LogOut, Menu, Moon, PiggyBank,
   Plus, RefreshCw, Search, Send, Settings, ShieldCheck, Star, Sun, Trash2, Undo2, Wallet, X,
 } from 'lucide-react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { auth, firebaseConfigured, googleProvider } from './firebase';
+import { getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth';
+import { auth, firebaseConfigured, googleProvider, persistenceReady } from './firebase';
 import { buildTransactionsXlsx } from './lib/excelExport';
 import { filterAndSortWallets } from './lib/walletList';
 import {
@@ -24,6 +24,7 @@ import {
   machineProfitPeriods, machineTotals,
 } from './lib/machine';
 import { inventorySummary } from './lib/drawer';
+import { BACKUP_RECORD_ID, backupAgeLabel, backupRecordFields, backupStatus } from './lib/backup';
 
 const today = () => {
   const date = new Date();
@@ -43,6 +44,54 @@ const deviceId = () => {
 };
 const visibleRecord = (record) => !record.deletedAt;
 const dateMonth = (date) => date.slice(0, 7);
+
+const isIosDevice = () => /iphone|ipad|ipod/i.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandaloneApp = () => window.matchMedia?.('(display-mode: standalone)')?.matches === true
+  || navigator.standalone === true;
+const isInAppBrowser = () => /(FBAN|FBAV|FB_IAB|Instagram|Line\/|Twitter|Telegram|WhatsApp|Snapchat|MicroMessenger|; wv\))/i.test(navigator.userAgent);
+// في التطبيق المثبّت وعلى iOS النوافذ المنبثقة بتفشل أو بتضيع النتيجة، فنسجّل بالتحويل.
+const preferRedirectSignIn = () => isStandaloneApp() || isIosDevice();
+const REDIRECT_FALLBACK_CODES = [
+  'auth/popup-blocked',
+  'auth/operation-not-supported-in-this-environment',
+  'auth/web-storage-unsupported',
+  'auth/internal-error',
+];
+const shouldFallbackToRedirect = (error) => REDIRECT_FALLBACK_CODES.includes(error?.code);
+const signInFailureKey = 'masareef-signin-failures';
+const signInFailureCount = () => {
+  try {
+    return Number(sessionStorage.getItem(signInFailureKey) || 0) || 0;
+  } catch (error) {
+    return 0;
+  }
+};
+const noteSignInFailure = () => {
+  try {
+    sessionStorage.setItem(signInFailureKey, String(signInFailureCount() + 1));
+  } catch (error) {
+    /* المتصفح مانع التخزين؛ نكمل من غير عدّاد */
+  }
+};
+const clearSignInFailures = () => {
+  try {
+    sessionStorage.removeItem(signInFailureKey);
+  } catch (error) {
+    /* تجاهل */
+  }
+};
+const signInErrorMessage = (error) => {
+  const code = error?.code || '';
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return 'اتقفلت نافذة تسجيل الدخول قبل ما تخلص. اضغط «الدخول باستخدام Google» تاني وكمّل لآخر خطوة.';
+  if (code === 'auth/popup-blocked') return 'المتصفح منع نافذة تسجيل الدخول. اسمح بالنوافذ المنبثقة للموقع أو افتحه في كروم أو سفاري.';
+  if (code === 'auth/operation-not-supported-in-this-environment' || code === 'auth/web-storage-unsupported') return 'المتصفح ده مش بيدعم تسجيل الدخول بجوجل من هنا. افتح الموقع في كروم أو سفاري.';
+  if (code === 'auth/unauthorized-domain') return 'النطاق الحالي مش مضاف في Authorized domains بمشروع Firebase.';
+  if (code === 'auth/network-request-failed') return 'تعذر الاتصال بالسيرفر. اتأكد من الإنترنت وجرّب تاني.';
+  if (code === 'auth/account-exists-with-different-credential') return 'فيه حساب بنفس البريد بطريقة دخول تانية. جرّب بحساب جوجل تاني.';
+  if (code === 'auth/too-many-requests') return 'محاولات كتير في وقت قصير. استنى شوية وجرّب تاني.';
+  return `تعذر تسجيل الدخول بجوجل: ${error?.message || 'خطأ غير معروف'}`;
+};
 const parseSignedMoney = (value) => {
   const text = String(value ?? '').trim();
   const negative = text.startsWith('-') || text.startsWith('−');
@@ -97,6 +146,9 @@ function App() {
   const [darkMode, setDarkMode] = useState(localStorage.getItem('masareef-dark') === 'true');
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [lastBackupFile, setLastBackupFile] = useState('');
+  const signingInRef = useRef(false);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [showInstallHelp, setShowInstallHelp] = useState(false);
   const [updateRegistration, setUpdateRegistration] = useState(null);
@@ -184,9 +236,21 @@ function App() {
   useEffect(() => {
     if (!firebaseConfigured) return undefined;
     return onAuthStateChanged(auth, (nextUser) => {
+      if (nextUser) clearSignInFailures();
       setUser(nextUser);
       setAuthReady(true);
     });
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseConfigured) return undefined;
+    let cancelled = false;
+    getRedirectResult(auth).catch((error) => {
+      if (!cancelled) setNotice(signInErrorMessage(error));
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -295,6 +359,18 @@ function App() {
     walletsTotalCents,
     date: selectedDate,
   });
+
+  const backup = backupStatus({ dailyClosings: data.dailyClosings, today: today() });
+  const backupDue = syncState === 'synced' && backup.showReminder;
+
+  const saveBackupState = (fields) => withBusy(() => save(
+    'dailyClosings',
+    BACKUP_RECORD_ID,
+    backupRecordFields(fields),
+    backup.record,
+  ));
+
+  const dismissBackupReminder = () => saveBackupState({ backupDismissedDate: today() });
 
   const saveDrawerDay = (values) => withBusy(async () => {
     const record = data.dailyClosings.find((item) => item.walletId === DRAWER_ACCOUNT_ID && item.date === selectedDate);
@@ -611,10 +687,29 @@ function App() {
   };
 
   const signIn = async () => {
+    if (signingInRef.current) return;
+    signingInRef.current = true;
+    setSigningIn(true);
+    setNotice('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      await persistenceReady;
+      if (preferRedirectSignIn() || signInFailureCount() >= 2) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+      try {
+        await signInWithPopup(auth, googleProvider);
+      } catch (error) {
+        if (!shouldFallbackToRedirect(error)) throw error;
+        setNotice('المتصفح مش قادر يفتح نافذة تسجيل الدخول؛ جارٍ تحويلك لتسجيل الدخول في نفس الصفحة…');
+        await signInWithRedirect(auth, googleProvider);
+      }
     } catch (error) {
-      setNotice(`تعذر تسجيل الدخول بجوجل: ${error.message}`);
+      noteSignInFailure();
+      setNotice(signInErrorMessage(error));
+    } finally {
+      signingInRef.current = false;
+      setSigningIn(false);
     }
   };
   const unlock = async (event) => {
@@ -645,8 +740,12 @@ function App() {
 
   const exportBackup = () => {
     if (syncState !== 'synced' && !window.confirm('البيانات لم تتأكد مزامنتها بالكامل؛ قد تكون النسخة غير مكتملة. هل تريد تصدير البيانات المتاحة على هذا الجهاز؟')) return;
+    const fileName = `masareef-backup-${today()}.json`;
     const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), syncStateAtExport: syncState, data }, null, 2)], { type: 'application/json' });
-    downloadBlob(blob, `masareef-backup-${today()}.json`);
+    downloadBlob(blob, fileName);
+    setLastBackupFile(fileName);
+    setNotice(`نزلت النسخة الاحتياطية: ${fileName} في مجلد التنزيلات على الجهاز.`);
+    saveBackupState({ lastBackupAtMillis: Date.now() });
   };
   const restoreBackup = async (file) => {
     if (!file) return;
@@ -710,7 +809,7 @@ function App() {
   }
   if (!authReady) return <div className="loading-screen">جارٍ تحميل الحساب…</div>;
   if (!user) return <>
-    <SignIn onSignIn={signIn} notice={notice} installAction={<PwaAction isIos={isIos} installed={installed} onInstall={promptInstall} />} />
+    <SignIn onSignIn={signIn} notice={notice} signingIn={signingIn} inAppBrowser={isInAppBrowser()} installAction={<PwaAction isIos={isIos} installed={installed} onInstall={promptInstall} />} />
     {updateAvailable && <UpdatePrompt onApply={applyUpdate} />}
     {showInstallHelp && <InstallHelpModal onClose={() => setShowInstallHelp(false)} />}
   </>;
@@ -802,6 +901,7 @@ function App() {
       />;
       case 'trash': return <TrashPage data={data} wallets={wallets} onRestore={restore} />;
       case 'settings': return <SettingsPage
+        backup={backup} lastBackupFile={lastBackupFile}
         darkMode={darkMode} setDarkMode={setDarkMode} onExport={exportBackup}
         onRestoreFile={restoreBackup} user={user} onSignOut={() => signOut(auth)} onSetPin={setPin}
         hasPin={Boolean(localStorage.getItem('masareef-pin-hash'))} onLock={() => setPinLocked(true)}
@@ -813,6 +913,8 @@ function App() {
         setSelectedDate={setSelectedDate} balanceForWallet={balanceForWallet} balanceForCard={balanceForCard}
         inventory={inventory} drawerBusy={busy}
         onSaveDrawer={saveDrawerDay}
+        backup={backupDue ? backup : { ...backup, showReminder: false }}
+        onBackup={exportBackup} onDismissBackup={dismissBackupReminder}
         onDeliver={(transaction) => showModal('delivery', transaction, { date: today() })}
         onUndoDelivery={undoDelivery}
         onOpenWallet={openWallet}
@@ -835,7 +937,7 @@ function App() {
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             return <button key={item.id} className={`nav-item ${page === item.id ? 'nav-active' : ''}`} onClick={() => { setPage(item.id); setMenuOpen(false); }}>
-              <Icon size={19} /><span>{item.title}</span>{item.id === 'trash' && data.transactions.filter((tx) => tx.deletedAt).length > 0 && <span className="nav-count">{data.transactions.filter((tx) => tx.deletedAt).length}</span>}
+              <Icon size={19} /><span>{item.title}</span>{item.id === 'settings' && backupDue && <span className="nav-dot" aria-label="نسخة احتياطية مطلوبة" />}{item.id === 'trash' && data.transactions.filter((tx) => tx.deletedAt).length > 0 && <span className="nav-count">{data.transactions.filter((tx) => tx.deletedAt).length}</span>}
             </button>;
           })}
         </nav>
@@ -884,12 +986,13 @@ function SetupRequired({ installAction }) {
   </div></div>;
 }
 
-function SignIn({ onSignIn, notice, installAction }) {
+function SignIn({ onSignIn, notice, installAction, signingIn = false, inAppBrowser = false }) {
   return <div className="auth-page"><div className="auth-card">
     <div className="brand-mark"><Wallet size={27} /></div><h1>أهلاً بك في مصروفي</h1>
     <p>تابع محافظك وعملياتك اليومية بأمان، مع مزامنة بين أجهزتك.</p>
     {notice && <p className="error-text">{notice}</p>}
-    <button className="button button-primary full-width" onClick={onSignIn}><GoogleMark /> الدخول باستخدام Google</button>
+    {inAppBrowser && <p className="warning-text">إنت فاتح اللينك جوه تطبيق (تيليجرام أو واتساب). افتحه في كروم أو سفاري الأول عشان تسجيل الدخول بجوجل يكمّل.</p>}
+    <button className="button button-primary full-width" disabled={signingIn} onClick={onSignIn}><GoogleMark /> {signingIn ? 'جارٍ تسجيل الدخول…' : 'الدخول باستخدام Google'}</button>
     <small className="privacy-note"><ShieldCheck size={15} /> بياناتك خاصة بحسابك ولا يطلع عليها غيرك.</small>
     {installAction}
   </div></div>;
@@ -933,6 +1036,7 @@ function HomePage({
   wallets, cards, transactions, cardTransactions, flows, selectedDate, setSelectedDate,
   balanceForWallet, balanceForCard, inventory, drawerBusy, onSaveDrawer,
   onDeliver, onUndoDelivery, onOpenWallet, onQuickAdd, onClientReceipt, onAddWallet,
+  backup, onBackup, onDismissBackup,
 }) {
   const walletBalances = wallets.map((wallet) => balanceForWallet(wallet)).filter(Number.isSafeInteger);
   const cardBalances = cards.map((card) => balanceForCard(card)).filter(Number.isSafeInteger);
@@ -952,6 +1056,17 @@ function HomePage({
   const profitMonth = profitFor(`${month}-01`, `${month}-31`);
   return <div className="stack-lg">
     <div className="welcome-row"><div><h2>أهلاً، خلّينا نراجع حساباتك</h2><p>كل حركة واضحة، وكل رصيد محسوب بالقروش.</p></div><label className="date-picker"><CalendarDays size={17} /><input type="date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value)} /></label></div>
+    {backup?.showReminder && <section className="backup-banner">
+      <div className="backup-banner-icon"><ShieldCheck size={19} /></div>
+      <div className="backup-banner-copy">
+        <strong>{backup.neverTaken ? 'لسه ما أخدتش نسخة احتياطية' : `بقالك ${backup.ageDays} يوم من غير نسخة احتياطية`}</strong>
+        <span>الملف اللي بتنزّله من «نسخة احتياطية الآن» هو النسخة الوحيدة اللي بتفضل موجودة لو حصل مشكلة في الحساب أو قاعدة البيانات.</span>
+      </div>
+      <div className="button-row">
+        <button className="button button-primary button-small" onClick={onBackup}><Download size={15} /> نسخة احتياطية الآن</button>
+        <button className="button button-small button-quiet" onClick={onDismissBackup}>تذكيري بكرة</button>
+      </div>
+    </section>}
     <section className="summary-grid">
       <SummaryCard title="رصيد المحافظ" value={walletBalance} icon={Wallet} tone="teal" caption={`${walletBalances.length} من ${wallets.length} محفظة لها رصيد بتاريخ ${selectedDate}`} />
       <SummaryCard title="داخل التاريخ المحدد" value={formatMoney(flows.incomingCents)} icon={ArrowDownLeft} tone="green" caption="لا يشمل التحويلات الداخلية" />
@@ -1331,6 +1446,11 @@ function TrashPage({ data, wallets, onRestore }) {
   </div>;
 }
 
+function formatBackupMoment(millis) {
+  if (!Number.isSafeInteger(millis)) return 'وقت غير متاح';
+  return new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(millis));
+}
+
 function timestampMillis(timestamp) {
   if (timestamp?.toMillis) return timestamp.toMillis();
   if (timestamp?.seconds) return timestamp.seconds * 1000;
@@ -1342,7 +1462,7 @@ function formatTimestamp(timestamp) {
   return 'وقت غير متاح';
 }
 
-function SettingsPage({ darkMode, setDarkMode, onExport, onRestoreFile, user, onSignOut, onSetPin, hasPin, onLock }) {
+function SettingsPage({ backup, lastBackupFile, darkMode, setDarkMode, onExport, onRestoreFile, user, onSignOut, onSetPin, hasPin, onLock }) {
   const [pin, setPinValue] = useState('');
   const [pinConfirmation, setPinConfirmation] = useState('');
   const [pinMessage, setPinMessage] = useState('');
@@ -1356,6 +1476,16 @@ function SettingsPage({ darkMode, setDarkMode, onExport, onRestoreFile, user, on
         <button className="button button-outline">حفظ الرقم السري</button>{pinMessage && <small>{pinMessage}</small>}
       </form>
       {hasPin && <button className="button button-outline" onClick={onLock}><LockKeyhole size={16} /> قفل التطبيق الآن</button>}
+    </section>
+    <section className="settings-card">
+      <div className="section-heading"><div><span className="section-kicker">حماية بياناتك</span><h3>نسخة احتياطية</h3><p>ملف JSON فيه كل بياناتك، تنزّله على جهازك.</p></div></div>
+      <div className="settings-item backup-item">
+        <div className="settings-icon"><Download size={19} /></div>
+        <div><strong>{backupAgeLabel(backup)}</strong><small>{backup.lastBackupAtMillis ? formatBackupMoment(backup.lastBackupAtMillis) : 'مافيش نسخة محفوظة بعد'}</small></div>
+        <button className="button button-primary" onClick={onExport}><Download size={16} /> نسخة احتياطية الآن</button>
+      </div>
+      <p className="warning-text">الملف ده هو النسخة الوحيدة اللي بتفضل موجودة لو حصل مشكلة في الحساب أو قاعدة البيانات. احتفظ بيه بره الجهاز.</p>
+      {lastBackupFile && <p className="muted-text">آخر ملف نزل: {lastBackupFile} — في مجلد التنزيلات على الجهاز.</p>}
     </section>
     <section className="settings-card"><div className="section-heading"><div><h3>نسخ بيانات الحساب</h3><p>النسخة تشمل سجلات الحساب التي تم تحميلها على هذا الجهاز.</p></div></div><div className="button-row"><button className="button button-primary" onClick={onExport}><Download size={17} /> تصدير نسخة JSON</button><label className="button button-outline file-button"><Plus size={17} /> استرجاع لحساب فارغ<input type="file" accept="application/json,.json" onChange={(event) => { onRestoreFile(event.target.files?.[0]); event.target.value = ''; }} /></label></div><p className="warning-text">احتفظ بنسخة خارج الجهاز. الاسترجاع متاح للحساب الفارغ فقط لتجنب تكرار أو استبدال العمليات.</p></section>
     <section className="settings-card"><div className="settings-item"><div className="avatar">{(user.displayName || 'م').slice(0, 1)}</div><div><strong>{user.displayName}</strong><small>{user.email}</small></div><button className="button button-quiet" onClick={onSignOut}><LogOut size={17} /> تسجيل الخروج</button></div></section>

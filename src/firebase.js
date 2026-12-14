@@ -1,5 +1,8 @@
 import { initializeApp } from 'firebase/app';
-import { connectAuthEmulator, getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence, browserSessionPersistence, connectAuthEmulator, getAuth,
+  GoogleAuthProvider, inMemoryPersistence, setPersistence,
+} from 'firebase/auth';
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -14,6 +17,7 @@ export const firebaseConfigured = Object.values(config).every(Boolean);
 let app;
 let auth;
 let googleProvider;
+let persistenceReady = Promise.resolve('unknown');
 
 if (firebaseConfigured) {
   app = initializeApp(config);
@@ -22,6 +26,15 @@ if (firebaseConfigured) {
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   }
   googleProvider = new GoogleAuthProvider();
+  // الجلسة تُحفظ محليًا بشكل صريح. لو المتصفح مانع التخزين أو الـIndexedDB
+  // ننزل بالتدريج للجلسة المؤقتة ثم للذاكرة بدل ما تسجيل الدخول يضيع بعد الرجوع.
+  persistenceReady = setPersistence(auth, browserLocalPersistence)
+    .then(() => 'local')
+    .catch(() => setPersistence(auth, browserSessionPersistence)
+      .then(() => 'session')
+      .catch(() => setPersistence(auth, inMemoryPersistence)
+        .then(() => 'memory')
+        .catch(() => 'unknown')));
 }
 
-export { app, auth, googleProvider };
+export { app, auth, googleProvider, persistenceReady };
