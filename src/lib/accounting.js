@@ -53,14 +53,24 @@ export function calculateWalletDay({ walletId, date, openingBalanceCents, transa
 
 export function calculateCardDay({ openingBalanceCents, transactions, cardId, date }) {
   if (!isValidCents(openingBalanceCents)) throw new Error('رصيد بداية اليوم غير صحيح.');
-  const withdrawals = transactions.filter(
+  const dayTransactions = transactions.filter(
     (tx) => !tx.deletedAt && tx.cardId === cardId && tx.date === date,
   );
-  const withdrawnCents = withdrawals.reduce((sum, tx) => sum + tx.amountCents, 0);
-  if (!Number.isSafeInteger(withdrawnCents)) throw new Error('إجمالي السحوبات تجاوز الحد الحسابي الآمن.');
-  const expectedBalanceCents = openingBalanceCents - withdrawnCents;
+  const fedInCents = dayTransactions.reduce((sum, tx) => sum + (tx.kind === 'feed' ? tx.amountCents : 0), 0);
+  const paidOutCents = dayTransactions.reduce((sum, tx) => sum + (tx.kind === 'feed' ? 0 : tx.amountCents), 0);
+  if (!Number.isSafeInteger(fedInCents) || !Number.isSafeInteger(paidOutCents)) {
+    throw new Error('إجمالي حركات المكنة تجاوز الحد الحسابي الآمن.');
+  }
+  const expectedBalanceCents = openingBalanceCents + fedInCents - paidOutCents;
   if (!Number.isSafeInteger(expectedBalanceCents)) throw new Error('تجاوز الرصيد الحد الحسابي الآمن.');
-  return { openingBalanceCents, withdrawnCents, expectedBalanceCents, transactions: withdrawals };
+  return {
+    openingBalanceCents,
+    fedInCents,
+    withdrawnCents: paidOutCents,
+    paidOutCents,
+    expectedBalanceCents,
+    transactions: dayTransactions,
+  };
 }
 
 export function summarizeExternalFlows(transactions, date) {
@@ -160,3 +170,4 @@ export function addDays(date, amount) {
   parsed.setDate(parsed.getDate() + amount);
   return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
 }
+
