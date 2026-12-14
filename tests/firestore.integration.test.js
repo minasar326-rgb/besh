@@ -144,3 +144,83 @@ describe('Firestore access controls and offline/concurrent writes', () => {
     await assertFails(getDocs(collection(other, 'users', uid, 'transactions')));
   });
 });
+
+
+describe('new money flows stay inside the existing Firestore rules', () => {
+  const drawerDay = (overrides = {}) => ({
+    walletId: '__drawer__',
+    date: '2026-04-03',
+    openingCents: 100000,
+    instantCents: 5000,
+    actualCents: 100000,
+    actualBalanceCents: 100000,
+    deletedAt: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...overrides,
+  });
+  const machineEntry = (overrides = {}) => ({
+    cardId: 'machine-a',
+    amountCents: 2250,
+    date: '2026-04-03',
+    time: '10:30',
+    note: 'حركة مكنة',
+    deletedAt: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    ...overrides,
+  });
+
+  it('accepts a client receipt and the delivery update on the same record', async () => {
+    const db = environment.authenticatedContext(uid).firestore();
+    const ref = doc(collection(db, 'users', uid, 'transactions'));
+    await assertSucceeds(setDoc(ref, validTransaction({
+      clientKind: 'receive',
+      receiptStatus: 'pending',
+      profitCents: 0,
+      handedOverCents: 0,
+      deliveredDate: null,
+      deliveredTime: null,
+    })));
+    await assertSucceeds(updateDoc(ref, {
+      receiptStatus: 'received',
+      profitCents: 200,
+      handedOverCents: 1034,
+      deliveredDate: '2026-04-03',
+      deliveredTime: '12:00',
+      updatedAt: serverTimestamp(),
+    }));
+  });
+
+  it('accepts the drawer day record and later edits to it', async () => {
+    const db = environment.authenticatedContext(uid).firestore();
+    const ref = doc(db, 'users', uid, 'dailyClosings', '__drawer___2026-04-03');
+    await assertSucceeds(setDoc(ref, drawerDay()));
+    await assertSucceeds(updateDoc(ref, {
+      openingCents: 120000,
+      actualCents: 121000,
+      actualBalanceCents: 121000,
+      updatedAt: serverTimestamp(),
+    }));
+  });
+
+  it('accepts machine feeds and charges, including a negative profit', async () => {
+    const db = environment.authenticatedContext(uid).firestore();
+    await assertSucceeds(addDoc(collection(db, 'users', uid, 'cardTransactions'), machineEntry({
+      kind: 'feed',
+      source: 'wallet',
+      walletId: 'wallet-a',
+      linkedTransactionId: 'feed-1',
+    })));
+    await assertSucceeds(addDoc(collection(db, 'users', uid, 'cardTransactions'), machineEntry({
+      kind: 'charge',
+      profitCents: -100,
+    })));
+  });
+
+  it('still refuses hard deletes on the new records', async () => {
+    const db = environment.authenticatedContext(uid).firestore();
+    const ref = await addDoc(collection(db, 'users', uid, 'transactions'), validTransaction({ clientKind: 'receive', receiptStatus: 'pending' }));
+    await assertFails(deleteDoc(ref));
+  });
+});
