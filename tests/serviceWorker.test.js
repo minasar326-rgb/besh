@@ -6,6 +6,7 @@ const workerTemplate = readFileSync(new URL('../src/pwa/sw.js', import.meta.url)
 
 function createWorker(buildId, options = {}) {
   const origin = 'https://masareef.test';
+  const basePath = options.basePath || '/';
   const listeners = new Map();
   const storedCaches = options.storedCaches || new Map();
   let online = true;
@@ -13,11 +14,11 @@ function createWorker(buildId, options = {}) {
   const fetchMock = vi.fn(async (input) => {
     if (!online) throw new TypeError('Network unavailable');
     const url = new URL(input instanceof Request ? input.url : input, origin);
-    if (url.pathname === '/precache-manifest.json') {
+    if (url.pathname === `${basePath}precache-manifest.json`) {
       return Response.json({
         buildId,
         indexHtml: `<!doctype html><html data-build="${buildId}"></html>`,
-        assets: [`/assets/app-${buildId}.js`],
+        assets: [`${basePath}assets/app-${buildId}.js`],
       });
     }
     return new Response(`response for ${url.pathname}`, {
@@ -71,6 +72,7 @@ function createWorker(buildId, options = {}) {
 
   const self = {
     location: { origin },
+    registration: { scope: `${origin}${basePath}` },
     clients: { claim: vi.fn() },
     skipWaiting: vi.fn(),
     addEventListener(type, listener) {
@@ -121,6 +123,16 @@ describe('PWA service worker', () => {
     const entries = worker.storedCaches.get('masareef-shell-0123456789ab');
     expect(await entries.get('https://masareef.test/index.html').text()).toContain('data-build="0123456789ab"');
     expect(await entries.get('https://masareef.test/assets/app-0123456789ab.js').text()).toContain('app-0123456789ab');
+  });
+
+  it('pre-caches the app shell under the GitHub Pages project subpath', async () => {
+    const worker = createWorker('0123456789ab', { basePath: '/besh/' });
+    await worker.dispatch('install', {});
+
+    const entries = worker.storedCaches.get('masareef-shell-0123456789ab');
+    expect(entries.has('https://masareef.test/besh/index.html')).toBe(true);
+    expect(entries.has('https://masareef.test/besh/assets/app-0123456789ab.js')).toBe(true);
+    expect(entries.has('https://masareef.test/index.html')).toBe(false);
   });
 
   it('ignores non-GET, cross-origin, and extension-scheme requests', async () => {

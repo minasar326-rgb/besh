@@ -1,12 +1,16 @@
 const CACHE_PREFIX = 'masareef-shell-';
 const CACHE_NAME = `${CACHE_PREFIX}__PWA_BUILD_ID__`;
+const APP_BASE = new URL('./', self.registration.scope);
+const APP_INDEX = new URL('index.html', APP_BASE);
+const APP_ROOT = APP_BASE;
+const APP_MANIFEST = new URL('precache-manifest.json', APP_BASE);
 const APP_SHELL = [
-  '/manifest.webmanifest',
-  '/wallet.svg',
-  '/wallet-180.png',
-  '/wallet-192.png',
-  '/wallet-512.png',
-];
+  'manifest.webmanifest',
+  'wallet.svg',
+  'wallet-180.png',
+  'wallet-192.png',
+  'wallet-512.png',
+].map((path) => new URL(path, APP_BASE));
 
 const isResponse = (value) => value instanceof Response;
 
@@ -19,7 +23,7 @@ function offlineResponse() {
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
-    const manifestResponse = await fetch('/precache-manifest.json', { cache: 'no-store' });
+    const manifestResponse = await fetch(APP_MANIFEST, { cache: 'no-store' });
     if (!manifestResponse.ok) throw new Error('Unable to fetch PWA precache manifest.');
 
     const manifestCacheResponse = manifestResponse.clone();
@@ -32,9 +36,10 @@ self.addEventListener('install', (event) => {
       throw new Error('Invalid PWA precache manifest.');
     }
 
+    const assetPrefix = new URL('assets/', APP_BASE).pathname;
     const assetUrls = manifest.assets.map((asset) => {
       const url = new URL(asset, self.location.origin);
-      if (url.origin !== self.location.origin || !url.pathname.startsWith('/assets/')) {
+      if (url.origin !== self.location.origin || !url.pathname.startsWith(assetPrefix)) {
         throw new Error(`Invalid PWA asset URL: ${asset}`);
       }
       return url.href;
@@ -43,15 +48,15 @@ self.addEventListener('install', (event) => {
     const cache = await caches.open(CACHE_NAME);
     await cache.addAll([...APP_SHELL, ...assetUrls]);
     await cache.put(
-      new URL('/precache-manifest.json', self.location.origin),
+      APP_MANIFEST,
       manifestCacheResponse,
     );
 
     const indexResponse = new Response(manifest.indexHtml, {
       headers: { 'Content-Type': 'text/html; charset=utf-8' },
     });
-    await cache.put(new URL('/index.html', self.location.origin), indexResponse.clone());
-    await cache.put(new URL('/', self.location.origin), indexResponse);
+    await cache.put(APP_INDEX, indexResponse.clone());
+    await cache.put(APP_ROOT, indexResponse);
   })());
 });
 
@@ -89,14 +94,14 @@ self.addEventListener('fetch', (event) => {
       const cache = await caches.open(CACHE_NAME);
 
       if (request.mode === 'navigate') {
-        const indexResponse = await cache.match(new URL('/index.html', self.location.origin))
-          || await cache.match(new URL('/', self.location.origin));
+        const indexResponse = await cache.match(APP_INDEX)
+          || await cache.match(APP_ROOT);
         if (isResponse(indexResponse)) return indexResponse;
 
         const response = await fetch(request);
         if (!(response instanceof Response) || !response.ok) {
-          const fallback = await cache.match(new URL('/index.html', self.location.origin))
-            || await cache.match(new URL('/', self.location.origin));
+          const fallback = await cache.match(APP_INDEX)
+            || await cache.match(APP_ROOT);
           return isResponse(fallback) ? fallback : offlineResponse();
         }
         return response;
@@ -118,8 +123,8 @@ self.addEventListener('fetch', (event) => {
     } catch (error) {
       if (request.mode === 'navigate') {
         try {
-          const indexResponse = await caches.match(new URL('/index.html', self.location.origin))
-            || await caches.match(new URL('/', self.location.origin));
+          const indexResponse = await caches.match(APP_INDEX)
+            || await caches.match(APP_ROOT);
           if (isResponse(indexResponse)) return indexResponse;
         } catch (cacheError) {
           console.error('Unable to read cached app shell:', cacheError);

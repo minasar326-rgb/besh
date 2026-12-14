@@ -49,6 +49,10 @@ npm run dev
 - يستخدم التطبيق اسم «مصروفي»، أيقونة PWA وCairo محليًا، وتخزين Service Worker لملفات الواجهة للعمل دون اتصال. يظهر إشعار تحديث عندما تكتمل نسخة جديدة؛ لن تستبدل النسخة الحالية إلا بعد اختيار «تحديث الآن».
 - في Chrome وEdge استخدم زر «ثبّت التطبيق» أو خيار تثبيت الموقع من قائمة المتصفح. على iPhone/iPad افتح الموقع في Safari ثم **مشاركة → إضافة إلى الشاشة الرئيسية**. يجب تقديم PWA عبر HTTPS (أو localhost للتطوير).
 
+## النشر على GitHub Pages
+
+يُنشر الموقع تلقائيًا من فرع `main` عبر GitHub Actions على `https://minasar326-rgb.github.io/besh/`. أضف متغيرات Firebase الموجودة في `.env` إلى **Settings → Secrets and variables → Actions → New repository secret** بالأسماء نفسها (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`)؛ لا ترفع `.env` إلى GitHub. يتطلب GitHub Pages أن يكون المصدر **GitHub Actions**. بعد النشر، أضف `minasar326-rgb.github.io` إلى النطاقات المصرح بها في Firebase Authentication كي يعمل تسجيل Google.
+
 ## إعداد Firebase خطوة بخطوة
 
 1. افتح [Firebase Console](https://console.firebase.google.com/) وأنشئ مشروعًا خاصًا بك، واضبط موقع Analytics أو أوقف Analytics حسب حاجتك.

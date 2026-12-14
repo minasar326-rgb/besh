@@ -15,8 +15,10 @@ function listAssetPaths(directory, prefix = '/assets') {
 }
 
 let outputDirectory;
+const base = process.env.GITHUB_PAGES === 'true' ? '/besh/' : '/';
 
 export default defineConfig({
+  base,
   publicDir: 'public',
   plugins: [
     react(),
@@ -28,7 +30,7 @@ export default defineConfig({
       },
       closeBundle() {
         const indexHtml = readFileSync(join(outputDirectory, 'index.html'), 'utf8');
-        const assets = listAssetPaths(join(outputDirectory, 'assets'));
+        const assets = listAssetPaths(join(outputDirectory, 'assets'), `${base}assets`);
         const workerTemplate = readFileSync(new URL('./src/pwa/sw.js', import.meta.url), 'utf8');
         const buildId = createHash('sha256')
           .update(indexHtml)
@@ -45,6 +47,9 @@ export default defineConfig({
           join(outputDirectory, 'sw.js'),
           workerTemplate.replace('__PWA_BUILD_ID__', buildId),
         );
+        if (base !== '/') {
+          writeFileSync(join(outputDirectory, '404.html'), indexHtml);
+        }
       },
     },
   ],
