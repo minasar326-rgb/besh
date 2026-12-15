@@ -23,9 +23,21 @@ import {
   FEED_SOURCE, FEED_SOURCE_LABELS, MACHINE_KIND, isMachineCharge, isMachineFeed,
   machineProfitPeriods, machineTotals,
 } from './lib/machine';
-import { PERIOD, dailySeries, homeSummary, profitEvents, profitEventLabel, seriesTotals } from './lib/home';
+import { PERIOD, dailySeries, homeSummary, periodRange, profitEvents, profitEventLabel, seriesTotals } from './lib/home';
 import { inventorySummary } from './lib/drawer';
 import { BACKUP_RECORD_ID, backupAgeLabel, backupRecordFields, backupStatus } from './lib/backup';
+import {
+  ARCHIVE_ACCOUNT_ID, archiveRecord, archiveRecordFields, archiveTargets, resetPlan, snapshotBalances, visibleRecords,
+} from './lib/archive';
+import {
+  DEBT_ACCOUNT_ID, DEBT_METHOD, DEBT_METHOD_LABELS, DEBT_PAYMENT_ACCOUNT_ID, DEBT_SOURCE, DEBT_SOURCE_LABELS,
+  customerNameOf, customerNames, customerStatement, customerSummary, debtPaymentRecords, debtRecords, debtState,
+  openDebts, totalOwedCents,
+} from './lib/debts';
+import {
+  SALE_ACCOUNT_ID, SALE_PAYMENT, SALE_PAYMENT_LABELS, isCreditSale, saleRecords, salesSummary,
+} from './lib/sales';
+import { cashFlow, walletCashPositions } from './lib/cashFlow';
 import { AR_MONTHS, yearlyReport } from './lib/yearlyReport';
 
 const today = () => {
@@ -131,10 +143,22 @@ const PAGE_TITLES = { wallet: 'تفاصيل المحفظة', deliver: 'تسلي�
 function App() {
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(!firebaseConfigured);
-  const [data, setData] = useState({
+  const [rawData, setRawData] = useState({
     wallets: [], transactions: [], cards: [], cardTransactions: [], walletOpenings: [],
     cardOpenings: [], dailyClosings: [], cardClosings: [], auditLogs: [],
   });
+  // الأرقام بتتحسب من السجلات الظاهرة بس: المحذوف والمؤرشف (تصفير بيانات التجربة) مش داخلين.
+  const data = useMemo(() => ({
+    wallets: visibleRecords(rawData.wallets),
+    transactions: visibleRecords(rawData.transactions),
+    cards: visibleRecords(rawData.cards),
+    cardTransactions: visibleRecords(rawData.cardTransactions),
+    walletOpenings: visibleRecords(rawData.walletOpenings),
+    cardOpenings: visibleRecords(rawData.cardOpenings),
+    dailyClosings: visibleRecords(rawData.dailyClosings),
+    cardClosings: visibleRecords(rawData.cardClosings),
+    auditLogs: rawData.auditLogs,
+  }), [rawData]);
   const [syncState, setSyncState] = useState('offline');
   const [page, setPage] = useState('home');
   const [walletDetailId, setWalletDetailId] = useState(null);
@@ -151,6 +175,10 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [homePeriod, setHomePeriod] = useState(PERIOD.day);
   const [homeDetail, setHomeDetail] = useState('in');
+  const [salesPeriod, setSalesPeriod] = useState(PERIOD.day);
+  const [salesFrom, setSalesFrom] = useState('');
+  const [salesTo, setSalesTo] = useState('');
+  const [debtCustomer, setDebtCustomer] = useState('');
   const [busy, setBusy] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [lastBackupFile, setLastBackupFile] = useState('');
@@ -270,7 +298,7 @@ function App() {
     import('./lib/firestoreData').then(({ listenUserData }) => {
       if (cancelled) return;
       unsubscribe = listenUserData(user.uid, (nextData, nextSyncState) => {
-        setData(nextData);
+        setRawData(nextData);
         setSyncState(nextSyncState === 'pending'
           ? navigator.onLine ? 'pending' : 'pending-offline'
           : navigator.onLine ? nextSyncState : 'offline');
@@ -359,10 +387,24 @@ function App() {
     return day ? sum + day.expectedBalanceCents : sum;
   }, 0);
 
+  // المبيعات والشكك: سجلات محفوظة في تقفيل المحافظ بمعرّفات محفوظة، مش في المحافظ ولا الدرج.
+  const debtPayments = useMemo(() => debtPaymentRecords(data.dailyClosings), [data.dailyClosings]);
+  const debts = useMemo(() => debtRecords(data.dailyClosings), [data.dailyClosings]);
+  const sales = useMemo(() => saleRecords(data.dailyClosings), [data.dailyClosings]);
+  const debtSummary = useMemo(() => customerSummary({ debts, payments: debtPayments }), [debts, debtPayments]);
+  const owedTotalCents = useMemo(() => totalOwedCents({ debts, payments: debtPayments }), [debts, debtPayments]);
+  const debtStatement = debtCustomer ? customerStatement({ customer: debtCustomer, debts, payments: debtPayments }) : null;
+  const knownCustomers = useMemo(() => customerNames({ debts, sales }), [debts, sales]);
+  const salesRange = salesPeriod === 'custom'
+    ? { from: salesFrom || selectedDate, to: salesTo || salesFrom || selectedDate }
+    : periodRange(selectedDate, salesPeriod);
+  const salesStats = salesSummary({ sales, payments: debtPayments, from: salesRange.from, to: salesRange.to });
+
   const inventory = inventorySummary({
     dailyClosings: data.dailyClosings,
     transactions: data.transactions,
     cardTransactions: data.cardTransactions,
+    debtPayments,
     walletsTotalCents,
     date: selectedDate,
   });
@@ -386,6 +428,14 @@ function App() {
     cardTransactions: activeCardTransactions,
     date: selectedDate,
     days: 14,
+  });
+  const homeCash = cashFlow({ transactions: activeTransactions, date: selectedDate, period: homePeriod });
+  const walletPositions = walletCashPositions({
+    wallets: activeWallets,
+    transactions: activeTransactions,
+    balanceOf: (wallet) => balanceForWallet(wallet),
+    date: selectedDate,
+    period: homePeriod,
   });
   const homeProfitEvents = profitEvents({
     transactions: activeTransactions,
@@ -714,6 +764,14 @@ function App() {
         const { split } = await applyDelivery(target, { profitCents, date: txDate, time: txTime, fromWalletId });
         const sourceName = fromWalletId ? activeWallets.find((wallet) => wallet.id === fromWalletId)?.name : '';
         setNotice(`تم تسليم ${formatMoney(split.handedOverCents)} لـ${target.counterparty || 'العميل'} وربحك ${formatMoney(split.profitCents)}${sourceName ? ` — الكاش من ${sourceName}` : ''}.`);
+      } else if (type === 'sale') {
+        await saveSale(form, record);
+      } else if (type === 'debt') {
+        await saveDebt(form);
+      } else if (type === 'debtPayment') {
+        await saveDebtPayment(form);
+      } else if (type === 'resetTest') {
+        await runTestReset(form);
       } else if (type === 'opening') {
         const isCard = modal.recordType === 'card';
         if (record.startDate && date < record.startDate) throw new Error('تاريخ الرصيد يسبق تاريخ بداية الحساب.');
@@ -742,6 +800,232 @@ function App() {
     });
   };
 
+  // المبيعات: بيع كاش أو على الحساب. البيع على الحساب بيعمل دين مربوط بيه.
+  const saveSale = async (form, record) => {
+    const [saleDate, saleTime] = (form.dateTime || `${selectedDate}T${localDateTime().slice(11)}`).split('T');
+    const amountCents = parseMoneyToCents(form.amount);
+    if (amountCents <= 0) throw new Error('اكتب سعر بيع أكبر من صفر.');
+    const profitCents = form.profit ? parseSignedMoney(form.profit) : 0;
+    const paymentKind = form.paymentKind === SALE_PAYMENT.credit ? SALE_PAYMENT.credit : SALE_PAYMENT.cash;
+    const customer = String(form.customer || '').trim();
+    if (paymentKind === SALE_PAYMENT.credit && !customer) throw new Error('اكتب اسم العميل عشان البيع على الحساب يتسجل في الشكك.');
+    const base = {
+      walletId: SALE_ACCOUNT_ID,
+      date: saleDate,
+      time: saleTime || '00:00',
+      actualBalanceCents: 0,
+      deletedAt: null,
+      item: String(form.item || '').trim(),
+      amountCents,
+      profitCents,
+      paymentKind,
+      customer: paymentKind === SALE_PAYMENT.credit ? customer : '',
+      note: String(form.note || '').trim(),
+    };
+    if (!record) {
+      const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const saleId = `sale-${stamp}`;
+      let debtId = null;
+      if (paymentKind === SALE_PAYMENT.credit) {
+        debtId = `debt-${stamp}`;
+        await save('dailyClosings', debtId, {
+          walletId: DEBT_ACCOUNT_ID, date: saleDate, time: base.time, actualBalanceCents: 0, deletedAt: null,
+          customer, amountCents, source: DEBT_SOURCE.sale, saleId, note: base.item,
+        }, null);
+      }
+      await save('dailyClosings', saleId, { ...base, debtId }, null);
+      setNotice(paymentKind === SALE_PAYMENT.credit
+        ? `تم تسجيل بيع ${formatMoney(amountCents)} على حساب ${customer}.`
+        : `تم تسجيل بيع ${formatMoney(amountCents)} كاش.`);
+      return;
+    }
+    const linkedDebt = record.debtId ? debts.find((debt) => debt.id === record.debtId) : null;
+    let debtId = record.debtId || null;
+    if (paymentKind === SALE_PAYMENT.credit) {
+      if (linkedDebt) {
+        await save('dailyClosings', linkedDebt.id, {
+          customer, amountCents, date: saleDate, time: base.time, note: base.item,
+        }, linkedDebt);
+      } else {
+        debtId = `debt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        await save('dailyClosings', debtId, {
+          walletId: DEBT_ACCOUNT_ID, date: saleDate, time: base.time, actualBalanceCents: 0, deletedAt: null,
+          customer, amountCents, source: DEBT_SOURCE.sale, saleId: record.id, note: base.item,
+        }, null);
+      }
+    } else if (linkedDebt) {
+      if (debtState(linkedDebt, debtPayments).paidCents > 0) {
+        throw new Error('العميل دفع جزء من الدين؛ مش ممكن تحوّل البيع لكاش. الغِ البيع وسجّل واحد جديد.');
+      }
+      await save('dailyClosings', linkedDebt.id, { deletedAt: new Date().toISOString() }, linkedDebt);
+      debtId = null;
+    }
+    await save('dailyClosings', record.id, { ...base, debtId }, record);
+    setNotice('تم تعديل البيع.');
+  };
+
+  const saveDebt = async (form) => {
+    const [debtDate, debtTime] = (form.dateTime || `${selectedDate}T${localDateTime().slice(11)}`).split('T');
+    const amountCents = parseMoneyToCents(form.amount);
+    if (amountCents <= 0) throw new Error('اكتب مبلغ الدين.');
+    const customer = String(form.customer || '').trim();
+    if (!customer) throw new Error('اكتب اسم العميل.');
+    const source = Object.values(DEBT_SOURCE).includes(form.source) ? form.source : DEBT_SOURCE.other;
+    await save('dailyClosings', `debt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, {
+      walletId: DEBT_ACCOUNT_ID, date: debtDate, time: debtTime || '00:00', actualBalanceCents: 0, deletedAt: null,
+      customer, amountCents, source, note: String(form.note || '').trim(),
+    }, null);
+    setNotice(`تم تسجيل ${formatMoney(amountCents)} على ${customer}.`);
+  };
+
+  // السداد: بيقلل الباقي، والكاش بيزيد الدرج في يوم السداد، واللي من محفظة بيتسجل حركة دخل عليها.
+  const saveDebtPayment = async (form) => {
+    const target = debts.find((debt) => debt.id === form.debtId);
+    if (!target) throw new Error('اختار الدين اللي بيتسدد.');
+    const state = debtState(target, debtPayments);
+    if (state.closed) throw new Error('الدين ده اتقفل خلاص.');
+    const amountCents = parseMoneyToCents(form.amount);
+    if (amountCents <= 0) throw new Error('اكتب مبلغ السداد.');
+    if (amountCents > state.openCents) throw new Error(`الباقي على العميل ${formatMoney(state.openCents)} بس.`);
+    const [payDate, payTime] = (form.dateTime || `${selectedDate}T${localDateTime().slice(11)}`).split('T');
+    const method = form.method === DEBT_METHOD.wallet ? DEBT_METHOD.wallet : DEBT_METHOD.cash;
+    let transactionId = null;
+    if (method === DEBT_METHOD.wallet) {
+      const wallet = activeWallets.find((item) => item.id === form.walletId);
+      if (!wallet) throw new Error('اختار محفظة للسداد.');
+      transactionId = `debtpay-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      await save('transactions', transactionId, {
+        type: 'in', amountCents, date: payDate, time: payTime || '00:00', walletId: wallet.id,
+        fromWalletId: null, toWalletId: null, counterparty: customerNameOf(target),
+        note: 'سداد شكك', deletedAt: null,
+      }, null);
+    }
+    await save('dailyClosings', `pay-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, {
+      walletId: DEBT_PAYMENT_ACCOUNT_ID, date: payDate, time: payTime || '00:00', actualBalanceCents: 0, deletedAt: null,
+      debtId: target.id, customer: customerNameOf(target), amountCents, method,
+      paidFromWalletId: method === DEBT_METHOD.wallet ? form.walletId : null,
+      transactionId, note: String(form.note || '').trim(),
+    }, null);
+    const left = state.openCents - amountCents;
+    setNotice(left === 0
+      ? `تم سداد ${formatMoney(amountCents)} — حساب ${customerNameOf(target)} اتقفل.`
+      : `تم سداد ${formatMoney(amountCents)} — باقي ${formatMoney(left)} على ${customerNameOf(target)}.`);
+  };
+
+  const cancelSale = (sale) => {
+    if (!window.confirm('هيتلغى البيع ويختفي من الأرقام، ويفضل في السلة لو حبيت ترجعه. متابعة؟')) return undefined;
+    return withBusy(async () => {
+      await save('dailyClosings', sale.id, { deletedAt: new Date().toISOString() }, sale);
+      const linked = sale.debtId ? debts.find((debt) => debt.id === sale.debtId) : null;
+      if (linked && debtState(linked, debtPayments).paidCents === 0) {
+        await save('dailyClosings', linked.id, { deletedAt: new Date().toISOString() }, linked);
+      }
+      setNotice(linked && debtState(linked, debtPayments).paidCents > 0
+        ? 'اتلغى البيع. فيه سداد مسجل على الدين، راجع صفحة الشكك.'
+        : 'اتلغى البيع. تقدر ترجعه من السلة.');
+    });
+  };
+
+  const cancelDebt = (debt) => {
+    if (!window.confirm('هيتلغى الدين ويختفي من الشكك، ويفضل في السلة لو حبيت ترجعه. متابعة؟')) return undefined;
+    return withBusy(async () => {
+      await save('dailyClosings', debt.id, { deletedAt: new Date().toISOString() }, debt);
+      setNotice('اتلغى الدين. تقدر ترجعه من السلة.');
+    });
+  };
+
+  const cancelDebtPayment = (payment) => {
+    if (!window.confirm('هيتلغى السداد ويرجع الباقي على العميل زي ما كان. متابعة؟')) return undefined;
+    return withBusy(async () => {
+      await save('dailyClosings', payment.id, { deletedAt: new Date().toISOString() }, payment);
+      if (payment.transactionId) {
+        const linked = data.transactions.find((item) => item.id === payment.transactionId);
+        if (linked) await save('transactions', linked.id, { deletedAt: new Date().toISOString() }, linked);
+      }
+      setNotice('اتلغى السداد ورجع الباقي على العميل.');
+    });
+  };
+
+  // تصفير بيانات التجربة: نسخة احتياطية، أرشفة كل الحركات، ورصيد بداية جديد لكل محفظة.
+  const runTestReset = async (form) => {
+    if (String(form.confirm || '').trim() !== 'تصفير') throw new Error('اكتب كلمة «تصفير» بالظبط للتأكيد.');
+    downloadBackup({ silent: true });
+    const openings = { wallets: {}, cards: {}, drawer: inputToCents(form.drawer) ?? 0 };
+    data.wallets.forEach((wallet) => { openings.wallets[wallet.id] = inputToCents(form.wallets?.[wallet.id]) ?? 0; });
+    data.cards.forEach((card) => { openings.cards[card.id] = inputToCents(form.cards?.[card.id]) ?? 0; });
+    const targets = archiveTargets(rawData);
+    const snapshot = snapshotBalances({
+      wallets: rawData.wallets,
+      cards: rawData.cards,
+      drawerOpeningCents: inventory.openingCents,
+    });
+    const plan = resetPlan({
+      wallets: rawData.wallets.filter((wallet) => !wallet.archivedAt),
+      cards: rawData.cards.filter((card) => !card.archivedAt),
+      date: today(),
+      openings,
+    });
+    const existingDrawer = rawData.dailyClosings.find(
+      (item) => item.walletId === DRAWER_ACCOUNT_ID && item.date === today() && !item.deletedAt,
+    );
+    const drawerId = existingDrawer?.id || `${DRAWER_ACCOUNT_ID}_${today()}`;
+    await save('dailyClosings', ARCHIVE_ACCOUNT_ID, archiveRecordFields({
+      date: today(), snapshot, recordCount: targets.length, resetDrawerRecordId: drawerId,
+    }), archiveRecord(rawData.dailyClosings));
+    const { markRecords } = await import('./lib/firestoreData');
+    const archivedCount = await markRecords(
+      user.uid, targets, { archivedAt: new Date().toISOString() }, deviceId(), 'archive',
+    );
+    for (const row of plan.wallets) {
+      const wallet = rawData.wallets.find((item) => item.id === row.id);
+      if (wallet) await save('wallets', row.id, row.fields, wallet);
+    }
+    for (const row of plan.cards) {
+      const card = rawData.cards.find((item) => item.id === row.id);
+      if (card) await save('cards', row.id, row.fields, card);
+    }
+    await save('dailyClosings', drawerId, { ...plan.drawer, archivedAt: null }, existingDrawer || null);
+    setNotice(`تم تصفير بيانات التجربة: نزلت نسخة احتياطية، واتأرشف ${arabicDigits(archivedCount)} سجل. تقدر ترجعهم من السلة.`);
+  };
+
+  const restoreAllArchived = () => {
+    if (!window.confirm('هيرجع كل اللي اتأرشف في التصفير الأخير، مع أرصدة البداية القديمة. متابعة؟')) return undefined;
+    return withBusy(async () => {
+      const marker = archiveRecord(rawData.dailyClosings);
+      const targets = [];
+      ['transactions', 'cardTransactions', 'walletOpenings', 'cardOpenings', 'cardClosings', 'dailyClosings']
+        .forEach((collectionName) => {
+          rawData[collectionName].filter((record) => record.archivedAt).forEach((record) => {
+            targets.push({ collectionName, id: record.id });
+          });
+        });
+      if (!targets.length) throw new Error('مفيش سجلات مؤرشفة ترجع.');
+      const { markRecords } = await import('./lib/firestoreData');
+      await markRecords(user.uid, targets, { archivedAt: null }, deviceId(), 'restore');
+      if (marker) {
+        for (const saved of marker.wallets || []) {
+          const wallet = rawData.wallets.find((item) => item.id === saved.id);
+          if (wallet) await save('wallets', saved.id, {
+            initialBalanceCents: saved.initialBalanceCents, startDate: saved.startDate,
+          }, wallet);
+        }
+        for (const saved of marker.cards || []) {
+          const card = rawData.cards.find((item) => item.id === saved.id);
+          if (card) await save('cards', saved.id, {
+            initialBalanceCents: saved.initialBalanceCents, startDate: saved.startDate,
+          }, card);
+        }
+        if (marker.resetDrawerRecordId) {
+          const drawerRecord = rawData.dailyClosings.find((item) => item.id === marker.resetDrawerRecordId);
+          if (drawerRecord && !drawerRecord.archivedAt) {
+            await save('dailyClosings', drawerRecord.id, { deletedAt: new Date().toISOString() }, drawerRecord);
+          }
+        }
+      }
+      setNotice(`رجعت ${arabicDigits(targets.length)} سجل من الأرشيف.`);
+    });
+  };
+
   const archiveOrRestore = (collectionName, record, archived) => withBusy(() => save(
     collectionName,
     record.id,
@@ -753,6 +1037,10 @@ function App() {
   ));
   const restore = (collectionName, record) => withBusy(() => save(
     collectionName, record.id, { deletedAt: null }, record,
+  ));
+  // استرجاع سجل واحد من الأرشيف (تصفير بيانات التجربة) — بيمسح archivedAt بس.
+  const restoreArchived = (collectionName, record) => withBusy(() => save(
+    collectionName, record.id, { archivedAt: null }, record,
   ));
   const deleteMachineEntry = (transaction) => {
     if (!window.confirm('سيتم إخفاء الحركة وإعادة احتساب الأرصدة. متابعة؟')) return undefined;
@@ -818,20 +1106,22 @@ function App() {
     setPinLocked(false);
   };
 
-  const exportBackup = () => {
-    if (syncState !== 'synced' && !window.confirm('البيانات لم تتأكد مزامنتها بالكامل؛ قد تكون النسخة غير مكتملة. هل تريد تصدير البيانات المتاحة على هذا الجهاز؟')) return;
+  const downloadBackup = ({ silent = false } = {}) => {
+    if (!silent && syncState !== 'synced' && !window.confirm('البيانات لم تتأكد مزامنتها بالكامل؛ قد تكون النسخة غير مكتملة. هل تريد تصدير البيانات المتاحة على هذا الجهاز؟')) return '';
     const fileName = `masareef-backup-${today()}.json`;
-    const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), syncStateAtExport: syncState, data }, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), syncStateAtExport: syncState, data: rawData }, null, 2)], { type: 'application/json' });
     downloadBlob(blob, fileName);
     setLastBackupFile(fileName);
-    setNotice(`نزلت النسخة الاحتياطية: ${fileName} في مجلد التنزيلات على الجهاز.`);
+    if (!silent) setNotice(`نزلت النسخة الاحتياطية: ${fileName} في مجلد التنزيلات على الجهاز.`);
     saveBackupState({ lastBackupAtMillis: Date.now() });
+    return fileName;
   };
+  const exportBackup = () => downloadBackup();
   const restoreBackup = async (file) => {
     if (!file) return;
     await withBusy(async () => {
       if (syncState !== 'synced') throw new Error('انتظر اكتمال المزامنة قبل الاسترجاع.');
-      const hasData = Object.values(data).some((list) => list.length > 0);
+      const hasData = Object.values(rawData).some((list) => Array.isArray(list) && list.length > 0);
       if (hasData) throw new Error('الاسترجاع متاح لحساب فارغ فقط؛ صدّر بيانات الحساب أولًا لتفادي استبدال أو تكرار السجلات.');
       const backup = JSON.parse(await file.text());
       if (backup.version !== 1 || !backup.data || typeof backup.data !== 'object') throw new Error('ملف النسخة الاحتياطية غير صالح.');
@@ -954,7 +1244,8 @@ function App() {
           onAddTransaction={(type) => showModal('transaction', null, { initialType: type })}
           onEditTransaction={(tx) => showModal('transaction', tx)}
           onDeleteTransaction={(tx) => softDelete('transactions', tx)}
-          onSaveDrawer={saveDrawerDay} onRestore={restore}
+          onSaveDrawer={saveDrawerDay} onRestore={restore} rawData={rawData}
+          onRestoreArchived={restoreArchived} onRestoreAllArchived={restoreAllArchived}
           onOpening={(record, recordType) => showModal('opening', record, {
             recordType, date: selectedDate,
             initialBalanceCents: recordType === 'card' ? balanceForCard(record) : balanceForWallet(record),
@@ -987,20 +1278,45 @@ function App() {
         dateFilter={dateFilter} setDateFilter={setDateFilter} onExcel={exportExcel}
         onYearlyExcel={exportYearlyExcel}
       />;
+      case 'sales': return <SalesPage
+        summary={salesStats} period={salesPeriod} setPeriod={setSalesPeriod}
+        from={salesRange.from} to={salesRange.to} setFrom={setSalesFrom} setTo={setSalesTo}
+        onBack={() => setPage('home')}
+        onNew={() => showModal('sale', null, { date: selectedDate })}
+        onEdit={(sale) => showModal('sale', sale, { date: sale.date })}
+        onCancel={cancelSale}
+      />;
+      case 'debts': return <DebtsPage
+        summary={debtSummary} owedCents={owedTotalCents} statement={debtStatement}
+        customer={debtCustomer} setCustomer={setDebtCustomer}
+        onBack={() => setPage('home')}
+        onNewDebt={() => showModal('debt', null, { date: selectedDate, customers: knownCustomers })}
+        onPay={(nextStatement) => showModal('debtPayment', null, {
+          date: selectedDate,
+          customer: nextStatement.customer,
+          openDebts: nextStatement.debts
+            .map((debt) => ({ debt, state: debtState(debt, debtPayments) }))
+            .filter((row) => !row.state.closed),
+        })}
+        onCancelDebt={cancelDebt}
+        onCancelPayment={(row) => cancelDebtPayment(debtPayments.find((payment) => payment.id === row.id) || row)}
+      />;
       case 'settings': return <SettingsPage
         backup={backup} lastBackupFile={lastBackupFile}
         darkMode={darkMode} setDarkMode={setDarkMode} onExport={exportBackup}
         onRestoreFile={restoreBackup} user={user} onSignOut={() => signOut(auth)} onSetPin={setPin}
         hasPin={Boolean(localStorage.getItem('masareef-pin-hash'))} onLock={() => setPinLocked(true)}
+        onOpenReset={() => showModal('resetTest', null, { date: selectedDate })}
       />;
       case 'homeDetail': return <HomeDetailPage
-        kind={homeDetail} summary={homeStats} profitEvents={homeProfitEvents}
+        kind={homeDetail} summary={homeStats} profitEvents={homeProfitEvents} cash={homeCash}
         onBack={() => setPage('home')}
       />;
       default: return <HomePage
         selectedDate={selectedDate} setSelectedDate={setSelectedDate}
         period={homePeriod} setPeriod={setHomePeriod} summary={homeStats} profitEvents={homeProfitEvents}
         series={homeSeries}
+        cash={homeCash} walletPositions={walletPositions} owedTotalCents={owedTotalCents}
         backup={backupDue ? backup : { ...backup, showReminder: false }}
         onOpenSettings={() => setPage('settings')}
         onDeliver={() => setPage('deliver')}
@@ -1010,6 +1326,8 @@ function App() {
         onOpenMachine={() => setPage('machine')}
         onOpenDrawer={() => { setWalletTab('closing'); setPage('wallets'); }}
         onOpenDetail={(kind) => { setHomeDetail(kind); setPage('homeDetail'); }}
+        onOpenSales={() => setPage('sales')}
+        onOpenDebts={() => { setDebtCustomer(''); setPage('debts'); }}
       />;
     }
   };
@@ -1026,7 +1344,7 @@ function App() {
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             return <button key={item.id} className={`nav-item ${page === item.id ? 'nav-active' : ''}`} onClick={() => { setPage(item.id); setMenuOpen(false); }}>
-              <Icon size={19} /><span>{item.title}</span>{item.id === 'wallets' && data.transactions.filter((tx) => tx.deletedAt).length > 0 && <span className="nav-count">{data.transactions.filter((tx) => tx.deletedAt).length}</span>}
+              <Icon size={19} /><span>{item.title}</span>{item.id === 'wallets' && (rawData.transactions.filter((tx) => tx.deletedAt).length + rawData.dailyClosings.filter((record) => record.archivedAt).length) > 0 && <span className="nav-count">{rawData.transactions.filter((tx) => tx.deletedAt).length + rawData.dailyClosings.filter((record) => record.archivedAt).length}</span>}
             </button>;
           })}
         </nav>
@@ -1278,14 +1596,19 @@ function WalletsSection({ tab, setTab, ...props }) {
         onOpening={props.onOpening} onClose={props.onClose}
       />
     </>}
-    {tab === 'trash' && <TrashPage data={props.data} wallets={props.wallets} onRestore={props.onRestore} />}
+    {tab === 'trash' && <TrashPage
+      data={props.rawData || props.data} wallets={props.wallets} onRestore={props.onRestore}
+      onRestoreArchived={props.onRestoreArchived}
+      onRestoreAllArchived={props.onRestoreAllArchived}
+    />}
   </div>;
 }
 
 function HomePage({
   selectedDate, setSelectedDate, period, setPeriod, summary, profitEvents, series, backup,
+  cash, walletPositions = [], owedTotalCents = 0,
   onDeliver, onReceipt, onCharge, onOpenWallets, onOpenMachine, onOpenDrawer,
-  onOpenDetail, onOpenSettings,
+  onOpenDetail, onOpenSettings, onOpenSales, onOpenDebts,
 }) {
   const money = (cents) => formatMoney(cents);
   const [pickedDays, setPickedDays] = useState([selectedDate]);
@@ -1325,6 +1648,35 @@ function HomePage({
         <span>من فوري <b>{money(summary.machineProfitCents)}</b></span>
       </div>
     </section>
+
+    <section className="cash-card">
+      <div className="cash-grid">
+        <div className="cash-cell"><span>كاش إن</span><strong className="positive">{money(cash.cashInCents)}</strong></div>
+        <div className="cash-cell"><span>كاش أوت</span><strong className="negative">{money(cash.cashOutCents)}</strong></div>
+        <div className="cash-cell"><span>المكسب</span><strong>{money(summary.profitCents)}</strong></div>
+        <div className="cash-cell"><span>الدرج المفروض</span><strong>{money(summary.balances.drawerCents)}</strong></div>
+      </div>
+      {(cash.cashIn.length > 0 || cash.cashOut.length > 0) && <div className="cash-rows">
+        {[...cash.cashIn.slice(0, 2).map((row) => ({ ...row, direction: 'in' })), ...cash.cashOut.slice(0, 2).map((row) => ({ ...row, direction: 'out' }))].map((row) => <div className="cash-row" key={`${row.direction}-${row.id}`}>
+          <div><strong>{row.name}</strong><small>{row.direction === 'in' ? 'إدالك كاش وحوّلت من المحفظة' : 'حوّل لك وسلّمته كاش'} · {row.date}</small></div>
+          <strong className={row.direction === 'in' ? 'positive' : 'negative'}>{row.direction === 'in' ? '+' : '−'}{money(row.amountCents)}</strong>
+        </div>)}
+      </div>}
+      <div className="cash-links">
+        <button type="button" className="text-button" onClick={() => onOpenDetail('cashIn')}>كاش إن ({arabicDigits(cash.cashIn.length)})</button>
+        <button type="button" className="text-button" onClick={() => onOpenDetail('cashOut')}>كاش أوت ({arabicDigits(cash.cashOut.length)})</button>
+      </div>
+    </section>
+
+    {walletPositions.length > 0 && <>
+      <h3 className="home-section-title">المحافظ — اللي فيها واللي فاضل</h3>
+      <div className="simple-list wallet-cash-list">
+        {walletPositions.map((row) => <div className="list-row" key={row.id}>
+          <div><strong>{row.name}</strong><small>اتسلّم منها {arabicDigits(row.deliveredCount)} · {money(row.deliveredCents)}</small></div>
+          <div className="row-totals"><strong>{money(row.balanceCents)}</strong><small>فاضل بعد اللي لسه ما استلموش {money(row.leftCents)}</small></div>
+        </div>)}
+      </div>
+    </>}
 
     <section className="home-chart">
       <div className="chart-head">
@@ -1370,6 +1722,12 @@ function HomePage({
       <strong className="positive">+{money(event.profitCents)}</strong>
     </div>)}</div> : <p className="muted-text">مفيش مكاسب في الفترة دي.</p>}
 
+    <h3 className="home-section-title">كمان</h3>
+    <div className="mini-grid mini-grid-two">
+      <button type="button" className="mini-card" onClick={onOpenSales}><span>المبيعات</span><strong>بيع جديد وسجل</strong></button>
+      <button type="button" className="mini-card" onClick={onOpenDebts}><span>الشكك</span><strong>{money(owedTotalCents)}</strong></button>
+    </div>
+
     {backup?.showReminder && <button type="button" className="home-alert" onClick={onOpenSettings}>
       <ShieldCheck size={16} />
       <span>{backup.neverTaken ? 'لسه ما أخدتش نسخة احتياطية' : `بقالك ${backup.ageDays} يوم من غير نسخة احتياطية`}</span>
@@ -1378,9 +1736,12 @@ function HomePage({
   </div>;
 }
 
-function HomeDetailPage({ kind, summary, profitEvents, onBack }) {
+function HomeDetailPage({ kind, summary, profitEvents, cash, onBack }) {
   const money = (cents) => formatMoney(cents);
-  const titles = { in: 'دخل المحافظ', out: 'خرج من المحافظ', delivered: 'اتسلّم للعملاء', pending: 'لسه ما استلموش', profits: 'كل المكاسب' };
+  const titles = {
+    in: 'دخل المحافظ', out: 'خرج من المحافظ', delivered: 'اتسلّم للعملاء', pending: 'لسه ما استلموش',
+    profits: 'كل المكاسب', cashIn: 'كاش إن', cashOut: 'كاش أوت',
+  };
   const walletName = (id) => summary.wallets?.find((wallet) => wallet.id === id)?.name || 'محفظة غير نشطة';
   const rows = () => {
     if (kind === 'in') {
@@ -1393,6 +1754,13 @@ function HomeDetailPage({ kind, summary, profitEvents, onBack }) {
       return summary.periodTransactions.filter((transaction) => transaction.type === 'out').map((transaction) => <div className="list-row" key={transaction.id}>
         <div><strong>{transaction.counterparty || 'بدون اسم'}</strong><small>{walletName(transaction.walletId)} · {transaction.date} {transaction.time}</small></div>
         <strong className="negative">−{money(transaction.amountCents)}</strong>
+      </div>);
+    }
+    if (kind === 'cashIn' || kind === 'cashOut') {
+      const rows = kind === 'cashIn' ? cash.cashIn : cash.cashOut;
+      return rows.map((row) => <div className="list-row" key={row.id}>
+        <div><strong>{row.name}</strong><small>{kind === 'cashIn' ? 'دفع كاش وحوّلت من المحفظة' : 'حوّل لك وسلّمته كاش'} · {walletName(row.walletId)} · {row.date} {row.time}</small></div>
+        <div className="row-totals"><strong className={kind === 'cashIn' ? 'positive' : 'negative'}>{kind === 'cashIn' ? '+' : '−'}{money(row.amountCents)}</strong><small>مكسب {money(row.profitCents)}</small></div>
       </div>);
     }
     if (kind === 'delivered') {
@@ -1412,7 +1780,9 @@ function HomeDetailPage({ kind, summary, profitEvents, onBack }) {
       <strong className="positive">+{money(event.profitCents)}</strong>
     </div>);
   };
-  const total = kind === 'in' ? summary.incomingCents
+  const total = kind === 'cashIn' ? cash.cashInCents
+    : kind === 'cashOut' ? cash.cashOutCents
+    : kind === 'in' ? summary.incomingCents
     : kind === 'out' ? summary.outgoingCents
       : kind === 'delivered' ? summary.deliveredCents
         : kind === 'pending' ? summary.pendingCents
@@ -1429,6 +1799,102 @@ function HomeDetailPage({ kind, summary, profitEvents, onBack }) {
     {list.length ? <div className="simple-list">{list}</div> : <p className="muted-text">مفيش حركات في الفترة دي.</p>}
   </div>;
 }
+function SalesPage({
+  summary, period, setPeriod, from, to, setFrom, setTo, onBack, onNew, onEdit, onCancel,
+}) {
+  const money = (cents) => formatMoney(cents);
+  const tabs = [['day', 'النهارده'], ['week', 'الأسبوع'], ['month', 'الشهر'], ['custom', 'مخصص']];
+  return <div className="stack-lg">
+    <div className="section-heading">
+      <div><span className="section-kicker">قسم مستقل</span><h2>المبيعات</h2><small className="muted-text">{summary.from === summary.to ? summary.from : `${summary.from} ← ${summary.to}`}</small></div>
+      <div className="button-row">
+        <button type="button" className="button button-primary" onClick={onNew}><Plus size={16} /> بيع جديد</button>
+        <button type="button" className="button button-outline" onClick={onBack}><ArrowRight size={16} /> رجوع</button>
+      </div>
+    </div>
+
+    <div className="segmented period-filter period-filter-four" role="tablist" aria-label="فترة المبيعات">
+      {tabs.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={period === id} className={period === id ? 'segmented-active' : ''} onClick={() => setPeriod(id)}>{label}</button>)}
+    </div>
+    {period === 'custom' && <div className="filter-bar">
+      <label className="date-picker"><CalendarDays size={15} /><input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
+      <label className="date-picker"><CalendarDays size={15} /><input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
+    </div>}
+
+    <div className="mini-grid mini-grid-four">
+      <div className="mini-card mini-card-static"><span>إجمالي المبيعات</span><strong>{money(summary.totalCents)}</strong></div>
+      <div className="mini-card mini-card-static"><span>المكسب</span><strong className="positive">{money(summary.profitCents)}</strong></div>
+      <div className="mini-card mini-card-static"><span>كاش من المبيعات</span><strong>{money(summary.cashFromSalesCents)}</strong></div>
+      <div className="mini-card mini-card-static"><span>على الحساب</span><strong>{money(summary.creditSalesCents)}</strong></div>
+    </div>
+
+    <div className="section-heading"><div><h3>سجل المبيعات</h3></div><small className="muted-text">{arabicDigits(summary.sales.length)} بيع</small></div>
+    {summary.sales.length ? <div className="simple-list">{summary.sales.map((sale) => <div className="list-row sale-row" key={sale.id}>
+      <div>
+        <strong>{sale.item || 'بيع'}{sale.customer ? ` — ${sale.customer}` : ''}</strong>
+        <small>{SALE_PAYMENT_LABELS[sale.paymentKind] || 'كاش'} · {sale.date} {sale.time} · ربح {money(sale.profitCents)}</small>
+      </div>
+      <div className="row-totals"><strong>{money(sale.amountCents)}</strong></div>
+      <div className="card-actions">
+        <button type="button" className="button button-outline" onClick={() => onEdit(sale)}>تعديل</button>
+        <button type="button" className="button button-quiet" onClick={() => onCancel(sale)}><Trash2 size={15} /></button>
+      </div>
+    </div>)}</div> : <EmptyState title="مفيش مبيعات في الفترة دي" text="سجّل أول بيع بالزرار فوق." action={<button type="button" className="button button-primary" onClick={onNew}><Plus size={16} /> بيع جديد</button>} />}
+
+    {summary.events.length > 0 && <>
+      <div className="section-heading"><div><h3>مكسب الفترة</h3></div><small className="muted-text">بيع كاش {money(summary.saleProfitCents)} · سداد {money(summary.collectionProfitCents)}</small></div>
+      <div className="simple-list">{summary.events.slice(0, 10).map((event) => <div className="list-row" key={event.id}>
+        <div><strong>{event.kind === 'sale' ? `مكسب بيع${event.customer && event.customer !== 'عميل بدون اسم' ? ` لـ${event.customer}` : ''}` : `مكسب سداد من ${event.customer}`}</strong><small>{event.date} {event.time}</small></div>
+        <strong className="positive">+{money(event.profitCents)}</strong>
+      </div>)}</div>
+    </>}
+  </div>;
+}
+
+function DebtsPage({
+  summary, owedCents, statement, customer, setCustomer, onBack, onNewDebt, onPay, onCancelDebt, onCancelPayment,
+}) {
+  const money = (cents) => formatMoney(cents);
+  if (customer && statement) {
+    return <div className="stack-lg">
+      <div className="section-heading">
+        <div><span className="section-kicker">كشف حساب</span><h2>{customer}</h2><small className="muted-text">عليه {money(statement.owedCents)}</small></div>
+        <div className="button-row">
+          <button type="button" className="button button-primary" onClick={() => onPay(statement)}><HandCoins size={16} /> سداد</button>
+          <button type="button" className="button button-outline" onClick={() => setCustomer('')}><ArrowRight size={16} /> كل العملاء</button>
+        </div>
+      </div>
+      <div className="mini-grid mini-grid-three">
+        <div className="mini-card mini-card-static"><span>إجمالي الدين</span><strong>{money(statement.amountCents)}</strong></div>
+        <div className="mini-card mini-card-static"><span>اتسدد</span><strong className="positive">{money(statement.paidCents)}</strong></div>
+        <div className="mini-card mini-card-static"><span>الباقي</span><strong className="negative">{money(statement.owedCents)}</strong></div>
+      </div>
+      {statement.rows.length ? <div className="simple-list">{statement.rows.map((row) => <div className="list-row" key={row.id}>
+        <div><strong>{row.kind === 'charge' ? row.label : row.label}</strong><small>{row.date} {row.time}{row.note ? ` · ${row.note}` : ''}</small></div>
+        <div className="row-totals"><strong className={row.kind === 'charge' ? 'negative' : 'positive'}>{row.kind === 'charge' ? '+' : '−'}{money(row.amountCents)}</strong><small>الباقي {money(row.balanceCents)}</small></div>
+        {row.kind === 'payment'
+          ? <button type="button" className="button button-quiet" onClick={() => onCancelPayment(row)}><Trash2 size={15} /></button>
+          : <button type="button" className="button button-quiet" onClick={() => onCancelDebt(statement.debts.find((debt) => debt.id === row.debtId) || { id: row.debtId })}><Trash2 size={15} /></button>}
+      </div>)}</div> : <EmptyState title="مفيش حركة على العميل ده" text="أي بيع أو تسليم على الحساب وسداد بيظهر هنا." />}
+      <p className="muted-text">السداد الكاش بيزيد الدرج في يوم السداد، والسداد من محفظة بيتسجل دخل على المحفظة. ربح البيع على الحساب بيتحسب في يوم السداد.</p>
+    </div>;
+  }
+  return <div className="stack-lg">
+    <div className="section-heading">
+      <div><span className="section-kicker">فلوس على العملاء</span><h2>الشكك</h2><small className="muted-text">إجمالي اللي على العملاء {money(owedCents)}</small></div>
+      <div className="button-row">
+        <button type="button" className="button button-primary" onClick={onNewDebt}><Plus size={16} /> دين جديد</button>
+        <button type="button" className="button button-outline" onClick={onBack}><ArrowRight size={16} /> رجوع</button>
+      </div>
+    </div>
+    <section className="profit-card"><span>إجمالي اللي على العملاء</span><strong>{money(owedCents)}</strong></section>
+    {summary.length ? <div className="simple-list">{summary.map((row) => <button type="button" className="list-row debt-row" key={row.customer} onClick={() => setCustomer(row.customer)}>
+      <div><strong>{row.customer}</strong><small>{arabicDigits(row.openCount)} دين مفتوح · اتسدد {money(row.paidCents)}</small></div>
+      <strong className={row.owedCents > 0 ? 'negative' : 'positive'}>{money(row.owedCents)}</strong>
+    </button>)}</div> : <EmptyState title="مفيش شكك" text="لما تبيع أو تسلّم على الحساب، اسم العميل والمبلغ يتحفظوا هنا." action={<button type="button" className="button button-primary" onClick={onNewDebt}><Plus size={16} /> دين جديد</button>} />}
+  </div>;
+}
+
 function daysSince(date) {
   if (!date) return 0;
   const diff = new Date(`${today()}T12:00:00`) - new Date(`${date}T12:00:00`);
@@ -1838,16 +2304,30 @@ function YearlyReport({ report, year, onYearChange }) {
   </>;
 }
 
-function TrashPage({ data, wallets, onRestore }) {
+function TrashPage({ data, wallets, onRestore, onRestoreArchived, onRestoreAllArchived }) {
   const collections = [
     ['wallets', 'المحافظ', data.wallets], ['transactions', 'العمليات', data.transactions],
     ['cards', 'الكروت', data.cards], ['cardTransactions', 'سحوبات الكروت', data.cardTransactions],
+    ['dailyClosings', 'المبيعات والشكك والتقفيل', data.dailyClosings],
   ];
   const deleted = collections.flatMap(([collectionName, title, records]) => records.filter((record) => record.deletedAt).map((record) => ({ collectionName, title, record })));
+  const archived = collections.flatMap(([collectionName, title, records]) => records
+    .filter((record) => record.archivedAt && !record.deletedAt)
+    .map((record) => ({ collectionName, title, record })));
+  const archivedLabel = (record) => record.item || record.counterparty || record.customer || record.note || record.name || record.walletId || record.id;
   const auditLogs = [...data.auditLogs].sort((a, b) => timestampMillis(b.changedAt) - timestampMillis(a.changedAt));
   const collectionTitles = { wallets: 'محفظة', transactions: 'عملية', cards: 'كارت', cardTransactions: 'سحب كارت', dailyClosings: 'تقفيل محفظة', cardClosings: 'تقفيل كارت', walletOpenings: 'رصيد بداية محفظة', cardOpenings: 'رصيد بداية كارت' };
   return <div className="stack-lg"><div className="section-heading"><div><span className="section-kicker">استرجاع آمن</span><h2>سلة المحذوفات</h2></div></div>
     {deleted.length ? <div className="simple-list">{deleted.map(({ collectionName, title, record }) => <div className="list-row" key={`${collectionName}-${record.id}`}><div><strong>{record.name || record.counterparty || record.note || title}</strong><small>{title} {record.date ? `• ${record.date}` : ''} {record.amountCents ? `• ${formatMoney(record.amountCents)}` : ''}</small></div><button className="button button-outline" onClick={() => onRestore(collectionName, record)}>استرجاع</button></div>)}</div> : <EmptyState title="السلة فارغة" text="العمليات المخفية ستظهر هنا ويمكن استرجاعها." />}
+    <section>
+      <div className="section-heading"><div><span className="section-kicker">من تصفير بيانات التجربة</span><h2>الأرشيف</h2><small className="muted-text">{arabicDigits(archived.length)} سجل مؤرشف</small></div>
+        {archived.length > 0 && <button type="button" className="button button-outline" onClick={onRestoreAllArchived}><Undo2 size={16} /> استرجاع الكل</button>}
+      </div>
+      {archived.length ? <div className="simple-list">{archived.slice(0, 200).map(({ collectionName, title, record }) => <div className="list-row" key={`archived-${collectionName}-${record.id}`}>
+        <div><strong>{archivedLabel(record)}</strong><small>{title}{record.date ? ` • ${record.date}` : ''}{record.amountCents ? ` • ${formatMoney(record.amountCents)}` : ''}</small></div>
+        <button className="button button-outline" onClick={() => onRestoreArchived(collectionName, record)}>استرجاع</button>
+      </div>)}</div> : <p className="muted-text">مفيش حاجة مؤرشفة. لما تعمل «تصفير بيانات التجربة» كل الحركات بتتحول هنا.</p>}
+    </section>
     <section><div className="section-heading"><div><span className="section-kicker">سجل تدقيق إضافي</span><h2>سجل التعديلات</h2></div></div>
       {auditLogs.length ? <div className="audit-list">{auditLogs.slice(0, 100).map((entry) => <details className="audit-entry" key={entry.id}><summary><span><strong>{entry.action === 'create' ? 'إضافة' : entry.action === 'restore' ? 'استرجاع' : 'تعديل'} {collectionTitles[entry.collectionName] || entry.collectionName}</strong><small>{formatTimestamp(entry.changedAt)} · الجهاز {entry.deviceId || 'غير معروف'}</small></span><code>{entry.recordId}</code></summary><div className="audit-values"><div><strong>قبل</strong><pre>{JSON.stringify(entry.oldValue, null, 2) ?? 'null'}</pre></div><div><strong>بعد</strong><pre>{JSON.stringify(entry.newValue, null, 2) ?? 'null'}</pre></div></div></details>)}</div> : <p className="muted-text">لا توجد تعديلات مسجلة بعد.</p>}
     </section>
@@ -1870,7 +2350,7 @@ function formatTimestamp(timestamp) {
   return 'وقت غير متاح';
 }
 
-function SettingsPage({ backup, lastBackupFile, darkMode, setDarkMode, onExport, onRestoreFile, user, onSignOut, onSetPin, hasPin, onLock }) {
+function SettingsPage({ backup, lastBackupFile, darkMode, setDarkMode, onExport, onRestoreFile, user, onSignOut, onSetPin, hasPin, onLock, onOpenReset }) {
   const [pin, setPinValue] = useState('');
   const [pinConfirmation, setPinConfirmation] = useState('');
   const [pinMessage, setPinMessage] = useState('');
@@ -1896,6 +2376,15 @@ function SettingsPage({ backup, lastBackupFile, darkMode, setDarkMode, onExport,
       {lastBackupFile && <p className="muted-text">آخر ملف نزل: {lastBackupFile} — في مجلد التنزيلات على الجهاز.</p>}
     </section>
     <section className="settings-card"><div className="section-heading"><div><h3>نسخ بيانات الحساب</h3></div></div><div className="button-row"><button className="button button-primary" onClick={onExport}><Download size={17} /> تصدير نسخة JSON</button><label className="button button-outline file-button"><Plus size={17} /> استرجاع لحساب فارغ<input type="file" accept="application/json,.json" onChange={(event) => { onRestoreFile(event.target.files?.[0]); event.target.value = ''; }} /></label></div><p className="warning-text">احتفظ بنسخة خارج الجهاز. الاسترجاع متاح للحساب الفارغ فقط لتجنب تكرار أو استبدال العمليات.</p></section>
+    <section className="settings-card">
+      <div className="section-heading"><div><span className="section-kicker">بداية جديدة</span><h3>بيانات التجربة</h3></div></div>
+      <div className="settings-item">
+        <div className="settings-icon"><Archive size={19} /></div>
+        <div><strong>تصفير بيانات التجربة</strong><small>بينزّل نسخة احتياطية الأول، وبعدين يأرشف كل الحركات والمبيعات والشكك ويبدأ بأرصدة جديدة.</small></div>
+        <button className="button button-outline" onClick={onOpenReset}>تصفير</button>
+      </div>
+      <p className="warning-text">مفيش حذف نهائي: كل حاجة بتتحول للأرشيف وتقدر ترجعها من «السلة والسجل».</p>
+    </section>
     <section className="settings-card"><div className="settings-item"><div className="avatar">{(user.displayName || 'م').slice(0, 1)}</div><div><strong>{user.displayName}</strong><small>{user.email}</small></div><button className="button button-quiet" onClick={onSignOut}><LogOut size={17} /> تسجيل الخروج</button></div></section>
   </div>;
 }
@@ -1913,6 +2402,10 @@ function Modal({ modal, wallets, cards, transactions = [], busy, onClose, onSave
   const isQuickDelivery = type === 'deliverClient';
   const isFeed = type === 'machineFeed';
   const isCharge = type === 'machineCharge';
+  const isSale = type === 'sale';
+  const isDebt = type === 'debt';
+  const isDebtPayment = type === 'debtPayment';
+  const isReset = type === 'resetTest';
   const title = isWallet ? record ? 'تعديل المحفظة' : 'إضافة محفظة'
     : isCard ? record ? 'تعديل الكارت' : 'إضافة كارت'
       : isTransaction ? (isSimpleReceipt ? 'استلام تحويل' : record ? 'تعديل العملية' : 'إضافة عملية')
@@ -1921,8 +2414,12 @@ function Modal({ modal, wallets, cards, transactions = [], busy, onClose, onSave
             : isQuickDelivery ? 'تسليم لعميل — اختار العميل والمحفظة'
             : isFeed ? 'تغذية مكنة فوري'
               : isCharge ? 'شحن مكنة فوري'
-                : isOpening ? `تعديل رصيد بداية ${recordType === 'card' ? 'الكارت' : 'المحفظة'}`
-                  : 'تقفيل اليوم';
+                : isSale ? (record ? 'تعديل بيع' : 'بيع جديد')
+                  : isDebt ? 'دين جديد'
+                    : isDebtPayment ? `سداد — ${modal.customer || 'عميل'}`
+                      : isReset ? 'تصفير بيانات التجربة'
+                        : isOpening ? `تعديل رصيد بداية ${recordType === 'card' ? 'الكارت' : 'المحفظة'}`
+                          : 'تقفيل اليوم';
   const pendingClients = useMemo(() => pendingReceipts(transactions), [transactions]);
   const [form, setForm] = useState(() => {
     if (isWallet || isCard) return {
@@ -1966,6 +2463,36 @@ function Modal({ modal, wallets, cards, transactions = [], busy, onClose, onSave
     if (isCharge) return {
       amount: '', profit: '', dateTime: `${date}T${localDateTime().slice(11)}`, note: '',
     };
+    if (isSale) return {
+      item: record?.item || '',
+      amount: record ? (record.amountCents / 100).toFixed(2) : '',
+      profit: record && Number.isSafeInteger(record.profitCents) ? (record.profitCents / 100).toFixed(2) : '',
+      paymentKind: record?.paymentKind || SALE_PAYMENT.cash,
+      customer: record?.customer || '',
+      note: record?.note || '',
+      dateTime: record ? `${record.date}T${record.time || '00:00'}` : localDateTime(),
+    };
+    if (isDebt) return {
+      customer: '', amount: '', source: DEBT_SOURCE.delivery, note: '', dateTime: localDateTime(),
+    };
+    if (isDebtPayment) {
+      const first = modal.openDebts?.[0];
+      return {
+        debtId: first?.debt.id || '',
+        amount: first ? (first.state.openCents / 100).toFixed(2) : '',
+        method: DEBT_METHOD.cash,
+        walletId: wallets[0]?.id || '',
+        note: '',
+        dateTime: localDateTime(),
+      };
+    }
+    if (isReset) {
+      const walletOpenings = {};
+      wallets.forEach((wallet) => { walletOpenings[wallet.id] = '0.00'; });
+      const cardOpenings = {};
+      cards.forEach((card) => { cardOpenings[card.id] = '0.00'; });
+      return { confirm: '', drawer: '0.00', wallets: walletOpenings, cards: cardOpenings };
+    }
     return {
       balance: ((initialBalanceCents ?? 0) / 100).toFixed(2),
       actualBalance: actualBalanceCents == null ? '' : (actualBalanceCents / 100).toFixed(2),
@@ -2002,6 +2529,14 @@ function Modal({ modal, wallets, cards, transactions = [], busy, onClose, onSave
     if (isFeed && !form.amount) return setError('اكتب مبلغ التغذية.');
     if (isCharge && !form.amount) return setError('اكتب مبلغ الشحن.');
     if (isCharge && form.profit && parseSignedMoneySafe(form.profit) == null) return setError('اكتب ربحًا صحيحًا (ممكن يكون سالب).');
+    if (isSale && !form.amount) return setError('اكتب سعر البيع.');
+    if (isSale && form.profit && parseSignedMoneySafe(form.profit) == null) return setError('اكتب ربحًا صحيحًا.');
+    if (isSale && form.paymentKind === SALE_PAYMENT.credit && !String(form.customer || '').trim()) return setError('اكتب اسم العميل للبيع على الحساب.');
+    if (isDebt && !String(form.customer || '').trim()) return setError('اكتب اسم العميل.');
+    if (isDebt && !form.amount) return setError('اكتب مبلغ الدين.');
+    if (isDebtPayment && !form.debtId) return setError('اختار الدين اللي بيتسدد.');
+    if (isDebtPayment && !form.amount) return setError('اكتب مبلغ السداد.');
+    if (isReset && String(form.confirm || '').trim() !== 'تصفير') return setError('اكتب كلمة «تصفير» للتأكيد.');
     try {
       await onSave(form);
     } catch (saveError) {
@@ -2084,11 +2619,60 @@ function Modal({ modal, wallets, cards, transactions = [], busy, onClose, onSave
           <Field label="التاريخ والوقت"><input type="datetime-local" value={form.dateTime} onChange={(event) => set('dateTime', event.target.value)} /></Field>
           <Field label="ملاحظة"><input value={form.note} onChange={(event) => set('note', event.target.value)} placeholder="شحن مكنة فوري" /></Field>
         </>}
+        {isSale && <>
+          <Field label="الصنف (اختياري)"><input autoFocus value={form.item} onChange={(event) => set('item', event.target.value)} placeholder="مثال: كارت شحن" /></Field>
+          <Field label="سعر البيع بالجنيه"><input required inputMode="decimal" value={form.amount} onChange={(event) => set('amount', event.target.value)} placeholder="0.00" /></Field>
+          <Field label="المكسب بالجنيه"><input inputMode="decimal" value={form.profit} onChange={(event) => set('profit', event.target.value)} placeholder="0.00" /></Field>
+          <Field label="طريقة الدفع"><select value={form.paymentKind} onChange={(event) => set('paymentKind', event.target.value)}>
+            <option value={SALE_PAYMENT.cash}>{SALE_PAYMENT_LABELS[SALE_PAYMENT.cash]}</option>
+            <option value={SALE_PAYMENT.credit}>{SALE_PAYMENT_LABELS[SALE_PAYMENT.credit]}</option>
+          </select></Field>
+          {form.paymentKind === SALE_PAYMENT.credit && <Field label="اسم العميل"><input required value={form.customer} onChange={(event) => set('customer', event.target.value)} placeholder="اسم العميل اللي عليه المبلغ" /></Field>}
+          <Field label="التاريخ والوقت"><input type="datetime-local" value={form.dateTime} onChange={(event) => set('dateTime', event.target.value)} /></Field>
+          <p className="modal-hint">{form.paymentKind === SALE_PAYMENT.credit
+            ? 'البيع على الحساب بيتسجل في الشكك، وربحه بيتحسب في يوم السداد.'
+            : 'البيع الكاش وربحه بيتحسبوا في يوم البيع. المبيعات مش بتتخلط بالمحافظ ولا الدرج.'}</p>
+        </>}
+        {isDebt && <>
+          <Field label="اسم العميل"><input autoFocus required value={form.customer} onChange={(event) => set('customer', event.target.value)} placeholder="اسم العميل" /></Field>
+          <Field label="المبلغ بالجنيه"><input required inputMode="decimal" value={form.amount} onChange={(event) => set('amount', event.target.value)} placeholder="0.00" /></Field>
+          <Field label="نوع الدين"><select value={form.source} onChange={(event) => set('source', event.target.value)}>
+            {Object.values(DEBT_SOURCE).map((source) => <option key={source} value={source}>{DEBT_SOURCE_LABELS[source]}</option>)}
+          </select></Field>
+          <Field label="التاريخ والوقت"><input type="datetime-local" value={form.dateTime} onChange={(event) => set('dateTime', event.target.value)} /></Field>
+          <Field label="ملاحظة (اختياري)"><input value={form.note} onChange={(event) => set('note', event.target.value)} placeholder="تفاصيل الدين" /></Field>
+        </>}
+        {isDebtPayment && <>
+          <Field label="الدين"><select value={form.debtId} onChange={(event) => {
+            const next = modal.openDebts?.find((row) => row.debt.id === event.target.value);
+            set('debtId', event.target.value);
+            if (next) set('amount', (next.state.openCents / 100).toFixed(2));
+          }}>
+            {(modal.openDebts || []).map((row) => <option key={row.debt.id} value={row.debt.id}>{`${DEBT_SOURCE_LABELS[row.debt.source] || 'دين'} · ${row.debt.date} · باقي ${formatMoney(row.state.openCents)}`}</option>)}
+          </select></Field>
+          <Field label="مبلغ السداد بالجنيه"><input autoFocus required inputMode="decimal" value={form.amount} onChange={(event) => set('amount', event.target.value)} placeholder="0.00" /></Field>
+          <Field label="طريقة السداد"><select value={form.method} onChange={(event) => set('method', event.target.value)}>
+            <option value={DEBT_METHOD.cash}>{DEBT_METHOD_LABELS[DEBT_METHOD.cash]}</option>
+            <option value={DEBT_METHOD.wallet}>{DEBT_METHOD_LABELS[DEBT_METHOD.wallet]}</option>
+          </select></Field>
+          {form.method === DEBT_METHOD.wallet && <Field label="المحفظة"><select value={form.walletId} onChange={(event) => set('walletId', event.target.value)}>{wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}</select></Field>}
+          <Field label="التاريخ والوقت"><input type="datetime-local" value={form.dateTime} onChange={(event) => set('dateTime', event.target.value)} /></Field>
+          <p className="modal-hint">السداد الكاش بيزيد الدرج في يوم السداد، واللي من محفظة بيتسجل دخل على المحفظة. الباقي بيتحسب تلقائي.</p>
+        </>}
+        {isReset && <>
+          <p className="modal-hint">قبل التصفير هينزل ملف نسخة احتياطية على الجهاز، وبعدين كل الحركات والمبيعات والشكك بتتحول للأرشيف وبتقدر ترجعها من «السلة والسجل».</p>
+          <Field label="اكتب كلمة «تصفير» للتأكيد"><input autoFocus required value={form.confirm} onChange={(event) => set('confirm', event.target.value)} placeholder="تصفير" /></Field>
+          <div className="form-grid">
+            {wallets.map((wallet) => <Field key={wallet.id} label={`رصيد بداية ${wallet.name}`}><input inputMode="decimal" value={form.wallets?.[wallet.id] ?? ''} onChange={(event) => set('wallets', { ...form.wallets, [wallet.id]: event.target.value })} placeholder="0.00" /></Field>)}
+            <Field label="رصيد بداية الدرج"><input inputMode="decimal" value={form.drawer} onChange={(event) => set('drawer', event.target.value)} placeholder="0.00" /></Field>
+            {cards.map((card) => <Field key={card.id} label={`رصيد بداية ${card.name}`}><input inputMode="decimal" value={form.cards?.[card.id] ?? ''} onChange={(event) => set('cards', { ...form.cards, [card.id]: event.target.value })} placeholder="0.00" /></Field>)}
+          </div>
+        </>}
         {isOpening && <><p className="modal-hint">سيُسجّل هذا كتعديل محفوظ في سجل المراجعة، ويؤثر على رصيد الأيام التالية.</p><Field label="رصيد بداية اليوم بالجنيه"><input autoFocus required inputMode="decimal" value={form.balance} onChange={(event) => set('balance', event.target.value)} placeholder="0.00" /></Field></>}
         {isClosing && <><Field label="الرصيد الفعلي بالجنيه"><input autoFocus required inputMode="decimal" value={form.actualBalance} onChange={(event) => set('actualBalance', event.target.value)} placeholder="0.00" /></Field></>}
         {error && <p className="error-text">{error}</p>}
       </div>
-      <div className="modal-footer"><small className="keyboard-hint">Enter للحفظ</small><button type="button" className="button button-quiet" onClick={onClose}>إلغاء</button><button disabled={busy || (isQuickDelivery && !quickClient)} className="button button-primary">{busy ? 'جارٍ الحفظ…' : isDelivery || isQuickDelivery ? 'تأكيد التسليم' : isFeed ? 'تغذية' : isCharge ? 'شحن' : 'حفظ'}</button></div>
+      <div className="modal-footer"><small className="keyboard-hint">Enter للحفظ</small><button type="button" className="button button-quiet" onClick={onClose}>إلغاء</button><button disabled={busy || (isQuickDelivery && !quickClient) || (isReset && String(form.confirm || '').trim() !== 'تصفير')} className="button button-primary">{busy ? 'جارٍ الحفظ…' : isDelivery || isQuickDelivery ? 'تأكيد التسليم' : isFeed ? 'تغذية' : isCharge ? 'شحن' : isSale ? (record ? 'حفظ التعديل' : 'حفظ البيع') : isDebt ? 'حفظ الدين' : isDebtPayment ? 'تسجيل السداد' : isReset ? 'تصفير الآن' : 'حفظ'}</button></div>
     </form>
   </div>;
 }

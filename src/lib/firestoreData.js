@@ -132,6 +132,38 @@ export async function saveBatch(uid, items, deviceId) {
   await batch.commit();
 }
 
+/**
+ * تعديل حقل على مجموعة سجلات موجودة في دفعات (أرشفة/استرجاع التصفير).
+ * بيحافظ على createdAt زي ما هو، وبيحدّث updatedAt لوقت السيرفر، ويسجّل سطر في سجل التعديلات لكل دفعة.
+ */
+export async function markRecords(uid, items, fields, deviceId, action = 'archive') {
+  const chunkSize = 200;
+  let written = 0;
+  for (let index = 0; index < items.length; index += chunkSize) {
+    const chunk = items.slice(index, index + chunkSize);
+    const batch = writeBatch(db);
+    const now = serverTimestamp();
+    chunk.forEach(({ collectionName, id }) => {
+      batch.set(doc(db, 'users', uid, collectionName, id), { ...fields, updatedAt: now }, { merge: true });
+    });
+    batch.set(doc(collection(db, 'users', uid, 'auditLogs')), {
+      collectionName: action,
+      recordId: `${action}-${Date.now()}-${index}`,
+      action: action === 'restore' ? 'restore' : 'update',
+      oldValue: null,
+      newValue: { action, count: chunk.length },
+      deviceId,
+      changedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await batch.commit();
+    written += chunk.length;
+  }
+  return written;
+}
+
 export function collectionIsAllowed(name) {
   return DATA_COLLECTIONS.includes(name) && name !== 'auditLogs';
 }
+

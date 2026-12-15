@@ -491,3 +491,40 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
 .chart-bar { justify-items: center; }
 .chart-bar-fill { max-width: 26px; }
 .chart-bar small { text-align: center; }
+
+/* كاش إن / كاش أوت وأرصدة المحافظ على الرئيسية */
+.cash-card { display: grid; gap: 9px; padding: 13px 14px; border: 1px solid #e8edef; border-radius: 14px; background: #fff; }
+.cash-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.cash-cell { display: grid; gap: 3px; }
+.cash-cell span { color: #899499; font-size: 10px; }
+.cash-cell strong { font-size: 13px; overflow-wrap: anywhere; }
+.cash-rows { display: grid; gap: 6px; padding-top: 7px; border-top: 1px solid #f0f2f3; }
+.cash-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cash-row strong, .cash-row small { display: block; }
+.cash-row strong { font-size: 12px; }
+.cash-row small { margin-top: 2px; color: #8d999e; font-size: 10px; }
+.cash-links { display: flex; gap: 12px; padding-top: 4px; }
+.wallet-cash-list .list-row { align-items: flex-start; }
+.wallet-cash-list .row-totals { text-align: left; }
+.mini-grid-two { grid-template-columns: repeat(2, 1fr); }
+.mini-grid-three { grid-template-columns: repeat(3, 1fr); }
+.sale-row, .debt-row { gap: 10px; }
+.sale-row .card-actions { display: flex; gap: 5px; }
+.debt-row { width: 100%; border: 0; border-bottom: 1px solid #f0f2f3; background: transparent; text-align: right; font: inherit; cursor: pointer; }
+.debt-row:last-child { border-bottom: 0; }
+.debt-row:hover { background: #f7fbfa; }
+.dark .cash-card { background: #192427; border-color: #2b393d; }
+.dark .cash-cell strong { color: #dbe7e6; }
+.dark .cash-rows { border-color: #2c393d; }
+.dark .debt-row { border-color: #2c393d; }
+.dark .debt-row:hover { background: #202e32; }
+@media (max-width: 720px) {
+  .cash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mini-grid-three { grid-template-columns: repeat(2, 1fr); }
+  .sale-row { flex-wrap: wrap; }
+}
+@media (max-width: 430px) {
+  .period-filter { flex-wrap: nowrap; }
+  .period-filter button { padding: 7px 3px; font-size: 9.5px; }
+}
+.period-filter-four { grid-template-columns: repeat(4, 1fr); }

@@ -6,22 +6,25 @@
  *   − تسليم لعميل (المبلغ المسلَّم)
  *   + شحن مكنة فوري (المبلغ + الربح)
  *   − تغذية مكنة فوري من الدرج
+ *   + سداد كاش من عميل (الشكك) — بيتحسب في يوم السداد
  *
  * سجل اليوم محفوظ في مجموعة تقفيل المحافظ بمعرّف محفوظ DRAWER_ACCOUNT_ID،
  * حتى لا نغيّر قواعد Firestore: actualBalanceCents = الجرد الفعلي (أو صفر لو لم يُدخل).
  */
 import { DRAWER_ACCOUNT_ID, drawerClientMovements, owedToClientsCents } from './clientTransfers.js';
 import { drawerMachineMovements } from './machine.js';
+import { drawerDebtPayments } from './debts.js';
 
-export function drawerMovements({ transactions = [], cardTransactions = [], date }) {
+export function drawerMovements({ transactions = [], cardTransactions = [], debtPayments = [], date }) {
   return [
     ...drawerClientMovements({ transactions, date }),
     ...drawerMachineMovements({ cardTransactions, date }),
+    ...drawerDebtPayments({ payments: debtPayments, date }),
   ];
 }
 
-export function expectedDrawerCents({ openingCents = 0, transactions = [], cardTransactions = [], date }) {
-  const rows = drawerMovements({ transactions, cardTransactions, date });
+export function expectedDrawerCents({ openingCents = 0, transactions = [], cardTransactions = [], debtPayments = [], date }) {
+  const rows = drawerMovements({ transactions, cardTransactions, debtPayments, date });
   const movementsCents = rows.reduce((sum, row) => sum + row.amountCents, 0);
   return { rows, movementsCents, expectedCents: openingCents + movementsCents };
 }
@@ -52,11 +55,11 @@ export function drawerDayValues(dailyClosings = [], date) {
 }
 
 export function inventorySummary({
-  dailyClosings = [], transactions = [], cardTransactions = [], walletsTotalCents = 0, date,
+  dailyClosings = [], transactions = [], cardTransactions = [], debtPayments = [], walletsTotalCents = 0, date,
 }) {
   const { openingCents, instantCents, actualCents } = drawerDayValues(dailyClosings, date);
   const { rows, movementsCents, expectedCents } = expectedDrawerCents({
-    openingCents, transactions, cardTransactions, date,
+    openingCents, transactions, cardTransactions, debtPayments, date,
   });
   const owedCents = owedToClientsCents(transactions);
   const netCents = expectedCents + walletsTotalCents + instantCents - owedCents;
