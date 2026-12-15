@@ -1866,7 +1866,7 @@ function DebtsPage({
       <div className="section-heading">
         <div><span className="section-kicker">كشف حساب</span><h2>{customer}</h2><small className="muted-text">عليه {money(statement.owedCents)}</small></div>
         <div className="button-row">
-          <button type="button" className="button button-primary" onClick={() => onPay(statement)}><HandCoins size={16} /> سداد</button>
+          {statement.owedCents > 0 && <button type="button" className="button button-primary" onClick={() => onPay(statement)}><HandCoins size={16} /> سداد</button>}
           <button type="button" className="button button-outline" onClick={() => setCustomer('')}><ArrowRight size={16} /> كل العملاء</button>
         </div>
       </div>
@@ -1885,16 +1885,26 @@ function DebtsPage({
       <p className="muted-text">السداد الكاش بيزيد الدرج في يوم السداد، والسداد من محفظة بيتسجل دخل على المحفظة. ربح البيع على الحساب بيتحسب في يوم السداد.</p>
     </div>;
   }
+  const openRows = summary.filter((row) => row.owedCents > 0);
+  const settledRows = summary.filter((row) => row.owedCents === 0);
   return <div className="stack-lg">
     <div className="section-heading">
-      <small className="muted-text">{summary.length ? `${arabicDigits(summary.length)} عميل عليهم شكك` : 'مفيش شكك'}</small>
+      <small className="muted-text">{openRows.length ? `${arabicDigits(openRows.length)} عميل عليهم شكك` : 'مفيش شكك مفتوحة'}</small>
       <button type="button" className="button button-primary" onClick={onNewDebt}><Plus size={16} /> دين جديد</button>
     </div>
     <section className="profit-card"><span>إجمالي اللي على العملاء</span><strong>{money(owedCents)}</strong></section>
-    {summary.length ? <div className="simple-list">{summary.map((row) => <button type="button" className="list-row debt-row" key={row.customer} onClick={() => setCustomer(row.customer)}>
+    {openRows.length ? <div className="simple-list">{openRows.map((row) => <button type="button" className="list-row debt-row" key={row.customer} onClick={() => setCustomer(row.customer)}>
       <div><strong>{row.customer}</strong><small>{arabicDigits(row.openCount)} دين مفتوح · اتسدد {money(row.paidCents)}</small></div>
-      <strong className={row.owedCents > 0 ? 'negative' : 'positive'}>{money(row.owedCents)}</strong>
-    </button>)}</div> : <EmptyState title="مفيش شكك" text="لما تبيع أو تسلّم على الحساب، اسم العميل والمبلغ يتحفظوا هنا." action={<button type="button" className="button button-primary" onClick={onNewDebt}><Plus size={16} /> دين جديد</button>} />}
+      <strong className="negative">{money(row.owedCents)}</strong>
+    </button>)}</div> : <EmptyState title="مفيش شكك مفتوحة" text="لما تبيع أو تسلّم على الحساب، اسم العميل والمبلغ يتحفظوا هنا. اللي سدّد خلاص بيتحول لقسم «مسددين» تحت." action={<button type="button" className="button button-primary" onClick={onNewDebt}><Plus size={16} /> دين جديد</button>} />}
+    {settledRows.length > 0 && <details className="settled-block">
+      <summary><span><strong>مسددين</strong><small>{arabicDigits(settledRows.length)} عميل سدّدوا لآخر قرش</small></span><span className="settled-badge">{arabicDigits(settledRows.length)}</span></summary>
+      <div className="simple-list">{settledRows.map((row) => <button type="button" className="list-row debt-row" key={row.customer} onClick={() => setCustomer(row.customer)}>
+        <div><strong>{row.customer}</strong><small>اتسدد {money(row.paidCents)} · {arabicDigits(row.count)} دين</small></div>
+        <strong className="positive">مسدد</strong>
+      </button>)}</div>
+      <p className="muted-text">السجلات كلها موجودة؛ اضغط على العميل تشوف كشف حسابه كامل.</p>
+    </details>}
   </div>;
 }
 

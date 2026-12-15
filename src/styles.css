@@ -542,3 +542,17 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
 .dark .home-entry:hover { background: #204b45; border-color: #79d4c6; }
 .dark .home-entry-icon { background: #79d4c6; color: #10211f; }
 .dark .home-entry-copy small { color: #8fd8cd; }
+
+/* مسددين — العملاء اللي خلصوا بيتحولوا هنا بدل ما يفضلوا في القايمة بصفر */
+.settled-block { border: 1px solid #e8edef; border-radius: 14px; background: #fff; padding: 0 0 8px; }
+.settled-block > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 15px; cursor: pointer; list-style: none; }
+.settled-block > summary::-webkit-details-marker { display: none; }
+.settled-block > summary strong { display: block; font-size: 12px; }
+.settled-block > summary small { display: block; margin-top: 2px; color: #8d999e; font-size: 10px; }
+.settled-badge { min-width: 22px; padding: 2px 7px; border-radius: 99px; background: #eaf7f5; color: #0f766e; font-size: 10px; font-weight: 700; text-align: center; }
+.settled-block[open] > summary { border-bottom: 1px solid #f0f2f3; }
+.settled-block .simple-list { border: 0; border-radius: 0; }
+.settled-block .muted-text { margin: 6px 15px 2px; }
+.dark .settled-block { background: #192427; border-color: #2b393d; }
+.dark .settled-block[open] > summary { border-color: #2c393d; }
+.dark .settled-badge { background: #193d39; color: #79d4c6; }
