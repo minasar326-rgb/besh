@@ -373,3 +373,43 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
   .deliver-row-main { width: 100%; }
   .deliver-skip { margin: 0 12px 10px auto; }
 }
+
+/* الرئيسية المبسّطة: ٣ أزرار + ٣ أرقام + تنبيه صغير. */
+.home-simple .welcome-row h2 { font-size: 17px; }
+.home-numbers-strip { display: grid; grid-template-columns: repeat(3, 1fr); overflow: hidden; border: 1px solid #e8edef; border-radius: 14px; background: #fff; }
+.home-numbers-strip > div { padding: 13px 15px; border-left: 1px solid #f0f2f3; }
+.home-numbers-strip > div:last-child { border-left: 0; }
+.home-numbers-strip span { display: block; color: #899499; font-size: 10px; }
+.home-numbers-strip strong { display: block; margin-top: 4px; font-size: 15px; color: #1f3d3a; overflow-wrap: anywhere; }
+.home-numbers-strip small { display: block; margin-top: 2px; color: #98a3a8; font-size: 9px; }
+.home-alert { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 13px; border: 1px solid #f0dfc0; border-radius: 12px; background: #fffaf0; color: #8a6a2a; font: inherit; font-size: 11px; font-weight: 700; text-align: right; cursor: pointer; }
+.home-alert span { flex: 1 1 auto; }
+.home-alert strong { color: #0f766e; font-size: 10px; }
+.dark .home-numbers-strip { background: #192427; border-color: #2b393d; }
+.dark .home-numbers-strip > div { border-color: #223034; }
+.dark .home-numbers-strip strong { color: #dbe7e6; }
+.dark .home-alert { background: #2a2418; border-color: #4a3f27; color: #e0c68c; }
+
+/* تسليم: محافظ بس، بعدها التحويلات بزرار تسليم، والنافذة الصغيرة. */
+.pick-chip-tall { flex-direction: column; align-items: flex-start; gap: 3px; padding: 12px 14px; min-width: 150px; }
+.pick-chip-tall strong { font-size: 12px; }
+.deliver-bar { display: flex; align-items: center; gap: 9px; padding: 2px 0; color: #29373d; font-size: 12px; }
+.deliver-bar strong { flex: 1 1 auto; }
+.deliver-row-main-static { flex: 1 1 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; min-width: 0; }
+.deliver-dialog { width: min(420px, 100%); overflow: hidden; border-radius: 16px; background: #fff; box-shadow: 0 25px 80px #1021233b; }
+.deliver-dialog-body { display: grid; gap: 10px; padding: 14px 18px 4px; }
+.deliver-dialog-footer { justify-content: flex-start; }
+.deliver-dialog-footer .deliver-skip { margin-right: auto; }
+.deliver-net { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 11px; background: #eaf7f5; color: #0f766e; font-size: 11px; font-weight: 700; }
+.deliver-net strong { font-size: 18px; }
+.dark .deliver-dialog { background: #16211f; color: #e3ebec; }
+.dark .deliver-dialog .modal-header, .dark .deliver-dialog .modal-footer { border-color: #223034; background: #16211f; }
+.dark .deliver-net { background: #193d39; color: #79d4c6; }
+@media (max-width: 720px) {
+  .home-numbers-strip { grid-template-columns: 1fr; }
+  .home-numbers-strip > div { border-left: 0; border-top: 1px solid #f0f2f3; }
+  .home-numbers-strip > div:first-child { border-top: 0; }
+  .pick-chip-tall { width: 100%; }
+  .deliver-row { flex-wrap: wrap; }
+  .deliver-row > .button { margin: 0 12px 10px auto; }
+}
