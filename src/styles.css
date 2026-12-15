@@ -528,3 +528,5 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
   .period-filter button { padding: 7px 3px; font-size: 9.5px; }
 }
 .period-filter-four { grid-template-columns: repeat(4, 1fr); }
+.mini-grid-one { grid-template-columns: 1fr; }
+.period-filter-two { grid-template-columns: repeat(2, 1fr); }

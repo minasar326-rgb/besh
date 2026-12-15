@@ -179,6 +179,7 @@ function App() {
   const [salesFrom, setSalesFrom] = useState('');
   const [salesTo, setSalesTo] = useState('');
   const [debtCustomer, setDebtCustomer] = useState('');
+  const [salesTab, setSalesTab] = useState('sales');
   const [busy, setBusy] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [lastBackupFile, setLastBackupFile] = useState('');
@@ -1278,29 +1279,39 @@ function App() {
         dateFilter={dateFilter} setDateFilter={setDateFilter} onExcel={exportExcel}
         onYearlyExcel={exportYearlyExcel}
       />;
-      case 'sales': return <SalesPage
-        summary={salesStats} period={salesPeriod} setPeriod={setSalesPeriod}
-        from={salesRange.from} to={salesRange.to} setFrom={setSalesFrom} setTo={setSalesTo}
-        onBack={() => setPage('home')}
-        onNew={() => showModal('sale', null, { date: selectedDate })}
-        onEdit={(sale) => showModal('sale', sale, { date: sale.date })}
-        onCancel={cancelSale}
-      />;
-      case 'debts': return <DebtsPage
-        summary={debtSummary} owedCents={owedTotalCents} statement={debtStatement}
-        customer={debtCustomer} setCustomer={setDebtCustomer}
-        onBack={() => setPage('home')}
-        onNewDebt={() => showModal('debt', null, { date: selectedDate, customers: knownCustomers })}
-        onPay={(nextStatement) => showModal('debtPayment', null, {
-          date: selectedDate,
-          customer: nextStatement.customer,
-          openDebts: nextStatement.debts
-            .map((debt) => ({ debt, state: debtState(debt, debtPayments) }))
-            .filter((row) => !row.state.closed),
-        })}
-        onCancelDebt={cancelDebt}
-        onCancelPayment={(row) => cancelDebtPayment(debtPayments.find((payment) => payment.id === row.id) || row)}
-      />;
+      case 'sales': {
+        const debtsTab = salesTab === 'debts';
+        return <div className="stack-lg">
+          <div className="section-heading">
+            <div><span className="section-kicker">قسم مستقل</span><h2>{debtsTab ? 'الشكك' : 'المبيعات'}</h2></div>
+            <button type="button" className="button button-outline" onClick={() => setPage('home')}><ArrowRight size={16} /> رجوع</button>
+          </div>
+          <div className="segmented period-filter period-filter-two" role="tablist" aria-label="المبيعات والشكك">
+            <button type="button" role="tab" aria-selected={!debtsTab} className={!debtsTab ? 'segmented-active' : ''} onClick={() => { setSalesTab('sales'); setDebtCustomer(''); }}>المبيعات</button>
+            <button type="button" role="tab" aria-selected={debtsTab} className={debtsTab ? 'segmented-active' : ''} onClick={() => setSalesTab('debts')}>الشكك</button>
+          </div>
+          {debtsTab ? <DebtsPage
+            summary={debtSummary} owedCents={owedTotalCents} statement={debtStatement}
+            customer={debtCustomer} setCustomer={setDebtCustomer}
+            onNewDebt={() => showModal('debt', null, { date: selectedDate, customers: knownCustomers })}
+            onPay={(nextStatement) => showModal('debtPayment', null, {
+              date: selectedDate,
+              customer: nextStatement.customer,
+              openDebts: nextStatement.debts
+                .map((debt) => ({ debt, state: debtState(debt, debtPayments) }))
+                .filter((row) => !row.state.closed),
+            })}
+            onCancelDebt={cancelDebt}
+            onCancelPayment={(row) => cancelDebtPayment(debtPayments.find((payment) => payment.id === row.id) || row)}
+          /> : <SalesPage
+            summary={salesStats} period={salesPeriod} setPeriod={setSalesPeriod}
+            from={salesRange.from} to={salesRange.to} setFrom={setSalesFrom} setTo={setSalesTo}
+            onNew={() => showModal('sale', null, { date: selectedDate })}
+            onEdit={(sale) => showModal('sale', sale, { date: sale.date })}
+            onCancel={cancelSale}
+          />}
+        </div>;
+      }
       case 'settings': return <SettingsPage
         backup={backup} lastBackupFile={lastBackupFile}
         darkMode={darkMode} setDarkMode={setDarkMode} onExport={exportBackup}
@@ -1316,7 +1327,7 @@ function App() {
         selectedDate={selectedDate} setSelectedDate={setSelectedDate}
         period={homePeriod} setPeriod={setHomePeriod} summary={homeStats} profitEvents={homeProfitEvents}
         series={homeSeries}
-        cash={homeCash} walletPositions={walletPositions} owedTotalCents={owedTotalCents}
+        cash={homeCash} walletPositions={walletPositions}
         backup={backupDue ? backup : { ...backup, showReminder: false }}
         onOpenSettings={() => setPage('settings')}
         onDeliver={() => setPage('deliver')}
@@ -1326,8 +1337,7 @@ function App() {
         onOpenMachine={() => setPage('machine')}
         onOpenDrawer={() => { setWalletTab('closing'); setPage('wallets'); }}
         onOpenDetail={(kind) => { setHomeDetail(kind); setPage('homeDetail'); }}
-        onOpenSales={() => setPage('sales')}
-        onOpenDebts={() => { setDebtCustomer(''); setPage('debts'); }}
+        onOpenSales={() => { setSalesTab('sales'); setDebtCustomer(''); setPage('sales'); }}
       />;
     }
   };
@@ -1606,9 +1616,9 @@ function WalletsSection({ tab, setTab, ...props }) {
 
 function HomePage({
   selectedDate, setSelectedDate, period, setPeriod, summary, profitEvents, series, backup,
-  cash, walletPositions = [], owedTotalCents = 0,
+  cash, walletPositions = [],
   onDeliver, onReceipt, onCharge, onOpenWallets, onOpenMachine, onOpenDrawer,
-  onOpenDetail, onOpenSettings, onOpenSales, onOpenDebts,
+  onOpenDetail, onOpenSettings, onOpenSales,
 }) {
   const money = (cents) => formatMoney(cents);
   const [pickedDays, setPickedDays] = useState([selectedDate]);
@@ -1723,9 +1733,8 @@ function HomePage({
     </div>)}</div> : <p className="muted-text">مفيش مكاسب في الفترة دي.</p>}
 
     <h3 className="home-section-title">كمان</h3>
-    <div className="mini-grid mini-grid-two">
-      <button type="button" className="mini-card" onClick={onOpenSales}><span>المبيعات</span><strong>بيع جديد وسجل</strong></button>
-      <button type="button" className="mini-card" onClick={onOpenDebts}><span>الشكك</span><strong>{money(owedTotalCents)}</strong></button>
+    <div className="mini-grid mini-grid-one">
+      <button type="button" className="mini-card" onClick={onOpenSales}><span>المبيعات والشكك</span><strong>بيع جديد · سجل المبيعات · شكك العملاء</strong></button>
     </div>
 
     {backup?.showReminder && <button type="button" className="home-alert" onClick={onOpenSettings}>
@@ -1800,17 +1809,14 @@ function HomeDetailPage({ kind, summary, profitEvents, cash, onBack }) {
   </div>;
 }
 function SalesPage({
-  summary, period, setPeriod, from, to, setFrom, setTo, onBack, onNew, onEdit, onCancel,
+  summary, period, setPeriod, from, to, setFrom, setTo, onNew, onEdit, onCancel,
 }) {
   const money = (cents) => formatMoney(cents);
   const tabs = [['day', 'النهارده'], ['week', 'الأسبوع'], ['month', 'الشهر'], ['custom', 'مخصص']];
   return <div className="stack-lg">
     <div className="section-heading">
-      <div><span className="section-kicker">قسم مستقل</span><h2>المبيعات</h2><small className="muted-text">{summary.from === summary.to ? summary.from : `${summary.from} ← ${summary.to}`}</small></div>
-      <div className="button-row">
-        <button type="button" className="button button-primary" onClick={onNew}><Plus size={16} /> بيع جديد</button>
-        <button type="button" className="button button-outline" onClick={onBack}><ArrowRight size={16} /> رجوع</button>
-      </div>
+      <small className="muted-text">{summary.from === summary.to ? summary.from : `${summary.from} ← ${summary.to}`}</small>
+      <button type="button" className="button button-primary" onClick={onNew}><Plus size={16} /> بيع جديد</button>
     </div>
 
     <div className="segmented period-filter period-filter-four" role="tablist" aria-label="فترة المبيعات">
@@ -1852,7 +1858,7 @@ function SalesPage({
 }
 
 function DebtsPage({
-  summary, owedCents, statement, customer, setCustomer, onBack, onNewDebt, onPay, onCancelDebt, onCancelPayment,
+  summary, owedCents, statement, customer, setCustomer, onNewDebt, onPay, onCancelDebt, onCancelPayment,
 }) {
   const money = (cents) => formatMoney(cents);
   if (customer && statement) {
@@ -1881,11 +1887,8 @@ function DebtsPage({
   }
   return <div className="stack-lg">
     <div className="section-heading">
-      <div><span className="section-kicker">فلوس على العملاء</span><h2>الشكك</h2><small className="muted-text">إجمالي اللي على العملاء {money(owedCents)}</small></div>
-      <div className="button-row">
-        <button type="button" className="button button-primary" onClick={onNewDebt}><Plus size={16} /> دين جديد</button>
-        <button type="button" className="button button-outline" onClick={onBack}><ArrowRight size={16} /> رجوع</button>
-      </div>
+      <small className="muted-text">{summary.length ? `${arabicDigits(summary.length)} عميل عليهم شكك` : 'مفيش شكك'}</small>
+      <button type="button" className="button button-primary" onClick={onNewDebt}><Plus size={16} /> دين جديد</button>
     </div>
     <section className="profit-card"><span>إجمالي اللي على العملاء</span><strong>{money(owedCents)}</strong></section>
     {summary.length ? <div className="simple-list">{summary.map((row) => <button type="button" className="list-row debt-row" key={row.customer} onClick={() => setCustomer(row.customer)}>
