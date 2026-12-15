@@ -107,6 +107,8 @@ const parseSignedMoneySafe = (value) => {
   }
 };
 const centsToInput = (cents) => (Number.isSafeInteger(cents) ? (cents / 100).toFixed(2) : '');
+/** نفس أرقام باقي الشاشات (عربية-هندية) في الأرقام المعروضة واللي بتتكتب في نافذة التسليم. */
+const arabicDigits = (value) => String(value ?? '').replace(/[0-9]/g, (digit) => String.fromCharCode(0x660 + Number(digit)));
 const inputToCents = (value) => {
   if (!String(value ?? '').trim()) return null;
   try {
@@ -1146,7 +1148,7 @@ function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeli
       {choices.length ? choices.map((choice) => {
         const info = byWallet.get(choice.id) || empty;
         return <button key={choice.id} type="button" className="pick-chip pick-chip-tall" onClick={() => { setWalletId(choice.id); setQuery(''); }}>
-          <strong>{choice.name}</strong><span className="pick-count">{info.count}</span><span className="pick-total">{formatMoney(info.amountCents)}</span>
+          <strong>{choice.name}</strong><span className="pick-count">{arabicDigits(info.count)}</span><span className="pick-total">{formatMoney(info.amountCents)}</span>
         </button>;
       }) : <p className="muted-text">مفيش محافظ لسه.</p>}
     </div>}
@@ -1155,7 +1157,7 @@ function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeli
       <div className="deliver-bar">
         <button type="button" className="text-button" onClick={() => { setWalletId(''); setQuery(''); }}><ArrowRight size={15} /> المحافظ</button>
         <strong>{walletName(walletId)}</strong>
-        <span className="pick-count">{scoped.length}</span>
+        <span className="pick-count">{arabicDigits(scoped.length)}</span>
       </div>
       {scoped.length > 3 && <label className="search-field deliver-search"><Search size={17} /><input placeholder="ابحث بالاسم" value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
       {visible.length ? <div className="simple-list">{visible.map((transaction) => <div className="list-row deliver-row" key={transaction.id}>
@@ -1172,8 +1174,8 @@ function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeli
         <div className="modal-header"><h2 id="deliver-dialog-title">تسليم</h2><button className="icon-button" aria-label="إغلاق" onClick={closeDialog}><X size={20} /></button></div>
         <div className="deliver-dialog-body">
           <label className="field"><span>اسم اللي هيستلم</span><input value={dialog.name} onChange={(event) => update({ name: event.target.value })} placeholder="اسم العميل" /></label>
-          <label className="field"><span>المبلغ (جنيه)</span><input inputMode="decimal" value={dialog.amount} onChange={(event) => update({ amount: event.target.value })} /></label>
-          <label className="field"><span>مكسبي (جنيه)</span><input autoFocus inputMode="decimal" value={dialog.profit} onChange={(event) => update({ profit: event.target.value })} placeholder="0.00" /></label>
+          <label className="field"><span>المبلغ (جنيه)</span><input inputMode="decimal" value={arabicDigits(dialog.amount)} onChange={(event) => update({ amount: arabicDigits(event.target.value) })} /></label>
+          <label className="field"><span>مكسبي (جنيه)</span><input autoFocus inputMode="decimal" value={arabicDigits(dialog.profit)} onChange={(event) => update({ profit: arabicDigits(event.target.value) })} placeholder="٠.٠٠" /></label>
           <div className="deliver-net"><span>هتديله</span><strong>{formatMoney(handedCents)}</strong></div>
           {dialog.error && <p className="error-text">{dialog.error}</p>}
         </div>
@@ -1260,7 +1262,7 @@ function HomePage({
       <button type="button" className="home-action home-action-primary" onClick={() => onDeliver()}>
         <span className="home-action-icon"><HandCoins size={26} /></span>
         <strong>تسليم</strong>
-        <small>{pendingCount ? `${pendingCount} تحويل مستني` : 'مفيش تحويلات مستنية'}</small>
+        <small>{pendingCount ? `${arabicDigits(pendingCount)} تحويل مستني` : 'مفيش تحويلات مستنية'}</small>
       </button>
       <button type="button" className="home-action" onClick={onReceipt}>
         <span className="home-action-icon"><ArrowDownLeft size={24} /></span>
@@ -1272,7 +1274,7 @@ function HomePage({
       </button>
     </section>
     <section className="home-numbers-strip">
-      <div><span>المنتظرين</span><strong>{pendingCount}</strong><small>{formatMoney(inventory.owedCents)}</small></div>
+      <div><span>المنتظرين</span><strong>{arabicDigits(pendingCount)}</strong><small>{formatMoney(inventory.owedCents)}</small></div>
       <div><span>المكسب</span><strong>{formatMoney(profitToday)}</strong><small>الشهر {formatMoney(profitMonth)}</small></div>
       <div><span>الدرج</span><strong>{formatMoney(inventory.expectedDrawerCents)}</strong></div>
     </section>
