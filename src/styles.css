@@ -357,3 +357,19 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
 .dark .profile-button:hover { background: #253438; }
 @media (max-width: 900px) { .home-actions { grid-template-columns: 1fr; } }
 @media (max-width: 760px) { .deliver-search { max-width: none; } .home-action { padding: 14px; } }
+
+/* تسليم: إجمالي جنب عدد التحويلات، وزرار «مش للتسليم» جنب كل تحويل. */
+.pick-total { font-size: 11px; font-weight: 700; color: #6b777d; }
+.pick-chip-active .pick-total { color: #0f766e; }
+.deliver-row { display: flex; align-items: center; gap: 8px; cursor: default; padding: 0; }
+.deliver-row-main { flex: 1 1 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 12px; border: 0; background: transparent; color: inherit; text-align: right; font: inherit; cursor: pointer; min-width: 0; }
+.deliver-row-main:hover { background: transparent; }
+.deliver-row .deliver-row-main > div:first-child { min-width: 0; }
+.deliver-skip { margin-left: 10px; white-space: nowrap; flex: 0 0 auto; }
+.dark .pick-total { color: #9fb0b5; }
+.dark .pick-chip-active .pick-total { color: #79d4c6; }
+@media (max-width: 720px) {
+  .deliver-row { flex-wrap: wrap; }
+  .deliver-row-main { width: 100%; }
+  .deliver-skip { margin: 0 12px 10px auto; }
+}

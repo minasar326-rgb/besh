@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CLIENT_KIND, RECEIPT_STATUS, clientDaySummary, clientProfitCents, deliveriesOn, deliverySplit,
-  drawerClientMovements, handedCentsOf, isPendingReceipt, isReceivedReceipt, owedToClientsCents,
-  pendingReceipts, walletClientSummary,
+  drawerClientMovements, handedCentsOf, isDeliverySkipped, isPendingReceipt, isReceivedReceipt,
+  owedToClientsCents, pendingByWallet, pendingReceipts, skippedReceipts, walletClientSummary,
 } from '../src/lib/clientTransfers.js';
 
 const receipt = (overrides = {}) => ({
@@ -154,5 +154,63 @@ describe('client profit', () => {
     expect(clientProfitCents(transactions, { from: '2026-12-14', to: '2026-12-14' })).toBe(4000);
     expect(clientProfitCents(transactions, { from: '2026-12-15', to: '2026-12-15' })).toBe(2000);
     expect(clientProfitCents(transactions, { from: '2026-12-01', to: '2026-12-31' })).toBe(6000);
+  });
+});
+
+describe('not for delivery', () => {
+  it('drops a skipped old transfer out of the pending list and out of what is owed', () => {
+    const transactions = [receipt({ id: 'a' }), receipt({ id: 'b', counterparty: 'سيد' })];
+    expect(pendingReceipts(transactions)).toHaveLength(2);
+    expect(owedToClientsCents(transactions)).toBe(40000);
+
+    const skipped = [transactions[0], { ...transactions[1], deliverySkippedAt: '2026-12-15' }];
+    expect(isDeliverySkipped(skipped[1])).toBe(true);
+    expect(pendingReceipts(skipped).map((transaction) => transaction.id)).toEqual(['a']);
+    expect(owedToClientsCents(skipped)).toBe(20000);
+    expect(skippedReceipts(skipped).map((transaction) => transaction.id)).toEqual(['b']);
+  });
+
+  it('puts a skipped transfer back when the flag is cleared', () => {
+    const transaction = receipt({ id: 'a', deliverySkippedAt: '2026-12-15' });
+    const restored = { ...transaction, deliverySkippedAt: null };
+    expect(isPendingReceipt(transaction)).toBe(false);
+    expect(isPendingReceipt(restored)).toBe(true);
+    expect(pendingReceipts([restored])).toHaveLength(1);
+    expect(skippedReceipts([restored])).toHaveLength(0);
+  });
+
+  it('never lists a delivered or a deleted transfer as skipped', () => {
+    const transactions = [
+      delivered({ id: 'done', deliverySkippedAt: '2026-12-15' }),
+      receipt({ id: 'gone', deletedAt: '2026-12-15', deliverySkippedAt: '2026-12-15' }),
+    ];
+    expect(skippedReceipts(transactions)).toHaveLength(0);
+  });
+
+  it('never puts his own top-ups or internal transfers in the delivery list', () => {
+    const transactions = [
+      receipt({ id: 'client' }),
+      { id: 'topup', type: 'in', walletId: 'w1', amountCents: 50000, date: '2026-12-14', time: '09:00', deletedAt: null, clientKind: null },
+      { id: 'move', type: 'transfer', walletId: 'w1', fromWalletId: 'w1', toWalletId: 'w2', amountCents: 70000, date: '2026-12-14', time: '09:30', deletedAt: null },
+      { id: 'legacy', type: 'in', walletId: 'w1', amountCents: 30000, date: '2026-11-01', time: '09:00', deletedAt: null },
+    ];
+    expect(pendingReceipts(transactions).map((transaction) => transaction.id)).toEqual(['client']);
+    expect(owedToClientsCents(transactions)).toBe(20000);
+  });
+});
+
+describe('pending totals per wallet', () => {
+  it('adds up the count and the amount of what is still undelivered for each wallet', () => {
+    const transactions = [
+      receipt({ id: 'a', walletId: 'w1', amountCents: 20000 }),
+      receipt({ id: 'b', walletId: 'w1', amountCents: 15500 }),
+      receipt({ id: 'c', walletId: 'w2', amountCents: 9000 }),
+      delivered({ id: 'd', walletId: 'w1' }),
+      receipt({ id: 'e', walletId: 'w2', deliverySkippedAt: '2026-12-15' }),
+    ];
+    const byWallet = pendingByWallet(transactions);
+    expect(byWallet.get('w1')).toEqual({ count: 2, amountCents: 35500 });
+    expect(byWallet.get('w2')).toEqual({ count: 1, amountCents: 9000 });
+    expect(byWallet.has('w3')).toBe(false);
   });
 });

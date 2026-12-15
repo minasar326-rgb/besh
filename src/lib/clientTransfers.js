@@ -25,7 +25,11 @@ export const isClientReceive = (transaction) => Boolean(transaction) && transact
 export const isClientSend = (transaction) => Boolean(transaction) && transaction.clientKind === CLIENT_KIND.send;
 export const isClientTransfer = (transaction) => isClientReceive(transaction) || isClientSend(transaction);
 export const isReceivedReceipt = (transaction) => isClientReceive(transaction) && transaction.receiptStatus === RECEIPT_STATUS.received;
-export const isPendingReceipt = (transaction) => isClientReceive(transaction) && transaction.receiptStatus !== RECEIPT_STATUS.received;
+/** تحويل قديم اتعلّم إنه مش محتاج تسليم — بيتشال من قائمة المنتظرين ويرجع بزرار. */
+export const isDeliverySkipped = (transaction) => Boolean(transaction) && Boolean(transaction.deliverySkippedAt);
+export const isPendingReceipt = (transaction) => isClientReceive(transaction)
+  && transaction.receiptStatus !== RECEIPT_STATUS.received
+  && !isDeliverySkipped(transaction);
 
 export const clientStatusLabel = (transaction) => {
   if (!isClientReceive(transaction)) return '';
@@ -50,6 +54,22 @@ export function deliverySplit(amountCents, profitCents) {
 export function pendingReceipts(transactions) {
   return live(transactions).filter(isPendingReceipt)
     .sort((left, right) => orderKey(left).localeCompare(orderKey(right)));
+}
+
+/** التحويلات اللي اتعلّمت «مش للتسليم» — بتظهر لوحدها عشان تقدر ترجّعها. */
+export function skippedReceipts(transactions) {
+  return live(transactions)
+    .filter((transaction) => isClientReceive(transaction) && !isReceivedReceipt(transaction) && isDeliverySkipped(transaction))
+    .sort((left, right) => orderKey(left).localeCompare(orderKey(right)));
+}
+
+/** إجمالي المبالغ اللي لسه ما اتسلمتش لكل محفظة على حدة. */
+export function pendingByWallet(transactions) {
+  return pendingReceipts(transactions).reduce((map, transaction) => {
+    const current = map.get(transaction.walletId) || { count: 0, amountCents: 0 };
+    map.set(transaction.walletId, { count: current.count + 1, amountCents: current.amountCents + amountOf(transaction) });
+    return map;
+  }, new Map());
 }
 
 export function receivedReceipts(transactions) {

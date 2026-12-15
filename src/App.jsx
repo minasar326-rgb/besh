@@ -17,7 +17,7 @@ import {
 import {
   CLIENT_KIND, DRAWER_ACCOUNT_ID, RECEIPT_STATUS, clientDaySummary, clientProfitCents,
   clientStatusLabel, deliveriesOn, deliverySplit, handedCentsOf, isClientReceive, isClientSend,
-  pendingReceipts, walletClientSummary,
+  isDeliverySkipped, pendingByWallet, pendingReceipts, skippedReceipts, walletClientSummary,
 } from './lib/clientTransfers';
 import {
   FEED_SOURCE, FEED_SOURCE_LABELS, MACHINE_KIND, isMachineCharge, isMachineFeed,
@@ -426,6 +426,17 @@ function App() {
       setNotice('تم إلغاء التسليم وإرجاع الدرج والحركة كما كانا.');
     });
   };
+
+  // «مش للتسليم»: تحويل قديم مش محتاج تسليم — بيتعلّم وبيتشال من المنتظرين، ويرجع بنفس الزرار.
+  const skipDelivery = (transaction) => withBusy(async () => {
+    await save('transactions', transaction.id, { deliverySkippedAt: today() }, transaction);
+    setNotice(`«${transaction.counterparty || 'التحويل'}» اتشال من قايمة التسليم. تقدر ترجّعه من «مش للتسليم».`);
+  });
+
+  const restoreDelivery = (transaction) => withBusy(async () => {
+    await save('transactions', transaction.id, { deliverySkippedAt: null }, transaction);
+    setNotice(`«${transaction.counterparty || 'التحويل'}» رجع لقايمة التسليم.`);
+  });
 
   const save = async (collectionName, id, fields, previous) => {
     if (!user) throw new Error('يجب تسجيل الدخول أولاً.');
@@ -869,6 +880,8 @@ function App() {
         onBack={() => setPage('home')}
         onDeliver={deliverNow}
         onUndoDelivery={undoDelivery}
+        onSkipDelivery={skipDelivery}
+        onRestoreDelivery={restoreDelivery}
         onAddReceipt={() => showModal('transaction', null, { initialType: 'in', clientMode: CLIENT_KIND.receive })}
       />;
       case 'wallets':
@@ -1070,17 +1083,17 @@ function SyncBadge({ state }) {
   return <span className={`sync-badge sync-${state}`} title={state === 'offline' ? 'البيانات المعروضة من التخزين المحلي وقد تحتاج اتصالًا للمزامنة' : ''}><i />{text}</span>;
 }
 
-function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeliver, onUndoDelivery, onAddReceipt }) {
+function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeliver, onUndoDelivery, onSkipDelivery, onRestoreDelivery, onAddReceipt }) {
   const [walletId, setWalletId] = useState('');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [profit, setProfit] = useState('');
   const [error, setError] = useState('');
   const pending = pendingReceipts(transactions);
-  const counts = pending.reduce((map, transaction) => {
-    map.set(transaction.walletId, (map.get(transaction.walletId) || 0) + 1);
-    return map;
-  }, new Map());
+  const skipped = skippedReceipts(transactions);
+  const byWallet = pendingByWallet(transactions);
+  const empty = { count: 0, amountCents: 0 };
+  const totalPending = pending.reduce((sum, transaction) => sum + transaction.amountCents, 0);
   const walletName = (id) => wallets.find((wallet) => wallet.id === id)?.name || 'محفظة غير نشطة';
   const scoped = walletId ? pending.filter((transaction) => transaction.walletId === walletId) : pending;
   const normalized = query.trim().toLocaleLowerCase('ar');
@@ -1110,29 +1123,33 @@ function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeli
     </div>
 
     <section className="deliver-step">
-      <div className="deliver-step-head"><span className="deliver-step-number">١</span><div><h3>اختار المحفظة</h3><p>جنب كل محفظة عدد التحويلات اللي لسه ما اتسلمتش.</p></div></div>
+      <div className="deliver-step-head"><span className="deliver-step-number">١</span><div><h3>اختار المحفظة</h3><p>جنب كل محفظة عدد التحويلات اللي لسه ما اتسلمتش وإجمالي مبلغها.</p></div></div>
       <div className="pick-grid">
         <button type="button" className={`pick-chip ${walletId === '' ? 'pick-chip-active' : ''}`} onClick={() => chooseWallet('')}>
-          <strong>كل المحافظ</strong><span className="pick-count">{pending.length}</span>
+          <strong>كل المحافظ</strong><span className="pick-count">{pending.length}</span><span className="pick-total">{formatMoney(totalPending)}</span>
         </button>
-        {wallets.map((wallet) => <button key={wallet.id} type="button" className={`pick-chip ${walletId === wallet.id ? 'pick-chip-active' : ''}`} onClick={() => chooseWallet(wallet.id)}>
-          <strong>{wallet.name}</strong><span className="pick-count">{counts.get(wallet.id) || 0}</span>
-        </button>)}
+        {wallets.map((wallet) => {
+          const info = byWallet.get(wallet.id) || empty;
+          return <button key={wallet.id} type="button" className={`pick-chip ${walletId === wallet.id ? 'pick-chip-active' : ''}`} onClick={() => chooseWallet(wallet.id)}>
+            <strong>{wallet.name}</strong><span className="pick-count">{info.count}</span><span className="pick-total">{formatMoney(info.amountCents)}</span>
+          </button>;
+        })}
       </div>
     </section>
 
     <section className="deliver-step">
       <div className="deliver-step-head"><span className="deliver-step-number">٢</span><div><h3>اختار التحويل</h3><p>الاسم والمبلغ والتاريخ، وفيه بحث بالاسم.</p></div></div>
       <label className="search-field deliver-search"><Search size={17} /><input placeholder="ابحث باسم العميل" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-      {visible.length ? <div className="simple-list">{visible.map((transaction) => <button
+      {visible.length ? <div className="simple-list">{visible.map((transaction) => <div
         key={transaction.id}
-        type="button"
         className={`list-row deliver-row ${selectedId === transaction.id ? 'deliver-row-active' : ''}`}
-        onClick={() => chooseClient(transaction.id)}
       >
-        <div><strong>{transaction.counterparty || 'عميل بدون اسم'}</strong><small>{walletName(transaction.walletId)} · {transaction.date} {transaction.time}</small></div>
-        <div className="button-row"><strong>{formatMoney(transaction.amountCents)}</strong>{selectedId === transaction.id && <Check size={16} />}</div>
-      </button>)}</div> : <div className="deliver-empty">
+        <button type="button" className="deliver-row-main" onClick={() => chooseClient(transaction.id)}>
+          <div><strong>{transaction.counterparty || 'عميل بدون اسم'}</strong><small>{walletName(transaction.walletId)} · {transaction.date} {transaction.time}</small></div>
+          <div className="button-row"><strong>{formatMoney(transaction.amountCents)}</strong>{selectedId === transaction.id && <Check size={16} />}</div>
+        </button>
+        <button type="button" className="button button-small button-quiet deliver-skip" disabled={busy} onClick={() => onSkipDelivery(transaction)}>مش للتسليم</button>
+      </div>)}</div> : <div className="deliver-empty">
         <p>{pending.length ? 'مفيش تحويلات مطابقة للبحث أو للمحفظة دي.' : 'مفيش تحويلات مستنية التسليم.'}</p>
         {!pending.length && <button className="button button-primary" onClick={onAddReceipt}><Plus size={16} /> سجّل استلام تحويل الأول</button>}
         {!pending.length && <small className="muted-text">التطبيق ما بيسلّمش تحويل مش متسجل؛ سجّله الأول وبعدها ارجع هنا.</small>}
@@ -1151,6 +1168,14 @@ function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeli
         <button className="button button-primary" disabled={busy} onClick={confirm}><Check size={17} /> {busy ? 'جارٍ التسليم…' : 'استلم وسجّل التسليم'}</button>
         <button className="button button-quiet" onClick={() => { setSelectedId(''); setProfit(''); setError(''); }}>إلغاء</button>
       </div>
+    </section>}
+
+    {skipped.length > 0 && <section>
+      <div className="section-heading"><div><span className="section-kicker">اتشالوا من القايمة</span><h2>مش للتسليم</h2><p>تحويلات قديمة مش محتاجة تسليم. لو واحد فيهم محتاج، رجّعه وبيرجع للقايمة فورًا.</p></div></div>
+      <div className="simple-list">{skipped.map((transaction) => <div className="list-row" key={transaction.id}>
+        <div><strong>{transaction.counterparty || 'عميل بدون اسم'}</strong><small>{walletName(transaction.walletId)} · {transaction.date} {transaction.time} · {formatMoney(transaction.amountCents)}</small></div>
+        <button type="button" className="button button-small button-outline" disabled={busy} onClick={() => onRestoreDelivery(transaction)}><Undo2 size={14} /> رجّعه للتسليم</button>
+      </div>)}</div>
     </section>}
 
     <section>
