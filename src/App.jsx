@@ -1377,7 +1377,7 @@ function HomeDetailPage({ kind, summary, profitEvents, onBack }) {
     : kind === 'out' ? summary.outgoingCents
       : kind === 'delivered' ? summary.deliveredCents
         : kind === 'pending' ? summary.pendingCents
-          : summary.profitCents;
+          : profitEvents.reduce((sum, event) => sum + event.profitCents, 0);
   const perWallet = kind === 'in' ? summary.incomingByWallet : null;
   const list = rows();
   return <div className="stack-lg">
