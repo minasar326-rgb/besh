@@ -556,3 +556,26 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
 .dark .settled-block { background: #192427; border-color: #2b393d; }
 .dark .settled-block[open] > summary { border-color: #2c393d; }
 .dark .settled-badge { background: #193d39; color: #79d4c6; }
+
+/* صفحة المحفظة */
+.wallet-hero { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 18px; border: 1px solid #e8edef; border-radius: 15px; background: #fff; border-right: 4px solid var(--wallet-color, #0f766e); }
+.wallet-hero-copy { display: grid; gap: 2px; min-width: 0; }
+.wallet-hero-kind { color: #899499; font-size: 10px; }
+.wallet-hero-copy strong { font-size: 17px; }
+.wallet-hero-copy small { color: #8d999e; font-size: 10px; }
+.wallet-hero-balance { text-align: left; display: grid; gap: 2px; }
+.wallet-hero-balance span { color: #899499; font-size: 10px; }
+.wallet-hero-balance strong { font-size: 21px; line-height: 1.2; }
+.wallet-hero-balance small { color: #b87918; font-size: 9px; }
+.wallet-numbers { grid-template-columns: repeat(5, 1fr); }
+.wallet-row-button { width: 100%; border: 0; border-bottom: 1px solid #f0f2f3; background: transparent; text-align: right; font: inherit; cursor: pointer; }
+.wallet-row-button:last-child { border-bottom: 0; }
+.wallet-row-button:hover { background: #f7fbfa; }
+.dark .wallet-hero { background: #192427; border-color: #2b393d; }
+.dark .wallet-hero-copy strong { color: #e2eaeb; }
+.dark .wallet-row-button { border-color: #2c393d; }
+.dark .wallet-row-button:hover { background: #202e32; }
+@media (max-width: 900px) { .wallet-numbers { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 720px) { .wallet-hero { flex-direction: column; align-items: stretch; } .wallet-hero-balance { text-align: right; } }
+.wallet-link { padding: 0; border: 0; background: transparent; color: #0f766e; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.dark .wallet-link { color: #79d4c6; }

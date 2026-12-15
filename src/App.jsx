@@ -38,6 +38,7 @@ import {
   SALE_ACCOUNT_ID, SALE_PAYMENT, SALE_PAYMENT_LABELS, isCreditSale, saleRecords, salesSummary,
 } from './lib/sales';
 import { cashFlow, walletCashPositions } from './lib/cashFlow';
+import { movementLabel, walletDetail } from './lib/walletDetail';
 import { AR_MONTHS, yearlyReport } from './lib/yearlyReport';
 
 const today = () => {
@@ -180,6 +181,7 @@ function App() {
   const [salesTo, setSalesTo] = useState('');
   const [debtCustomer, setDebtCustomer] = useState('');
   const [salesTab, setSalesTab] = useState('sales');
+  const [deliverTargetId, setDeliverTargetId] = useState('');
   const [busy, setBusy] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [lastBackupFile, setLastBackupFile] = useState('');
@@ -1216,6 +1218,9 @@ function App() {
         onUndoDelivery={undoDelivery}
         onSkipDelivery={skipDelivery}
         onRestoreDelivery={restoreDelivery}
+        onOpenWallet={openWallet}
+        initialTransactionId={deliverTargetId}
+        onAfterDeliver={() => { if (deliverTargetId) { setDeliverTargetId(''); setPage('wallet'); } }}
       />;
       case 'wallets':
       case 'wallet': {
@@ -1225,7 +1230,7 @@ function App() {
             wallet={wallet} transactions={activeTransactions} selectedDate={selectedDate}
             balance={balanceForWallet(wallet)} day={walletDay(wallet)}
             onBack={() => setPage('wallets')}
-            onDeliver={(transaction) => showModal('delivery', transaction, { date: today() })}
+            onDeliver={(transaction) => { setDeliverTargetId(transaction.id); setPage('deliver'); }}
             onUndoDelivery={undoDelivery}
           />;
         }
@@ -1243,6 +1248,7 @@ function App() {
           onArchiveWallet={(item) => archiveOrRestore('wallets', item, Boolean(item.archivedAt))}
           onDeleteWallet={(item) => softDelete('wallets', item)}
           onAddTransaction={(type) => showModal('transaction', null, { initialType: type })}
+          onOpenWalletWallet={openWallet}
           onEditTransaction={(tx) => showModal('transaction', tx)}
           onDeleteTransaction={(tx) => softDelete('transactions', tx)}
           onSaveDrawer={saveDrawerDay} onRestore={restore} rawData={rawData}
@@ -1277,7 +1283,7 @@ function App() {
         transactions={activeTransactions} wallets={wallets} cards={cards} cardTransactions={activeCardTransactions}
         search={search} setSearch={setSearch} walletFilter={walletFilter} setWalletFilter={setWalletFilter}
         dateFilter={dateFilter} setDateFilter={setDateFilter} onExcel={exportExcel}
-        onYearlyExcel={exportYearlyExcel}
+        onYearlyExcel={exportYearlyExcel} onOpenWallet={openWallet}
       />;
       case 'sales': {
         const debtsTab = salesTab === 'debts';
@@ -1338,6 +1344,7 @@ function App() {
         onOpenDrawer={() => { setWalletTab('closing'); setPage('wallets'); }}
         onOpenDetail={(kind) => { setHomeDetail(kind); setPage('homeDetail'); }}
         onOpenSales={() => { setSalesTab('sales'); setDebtCustomer(''); setPage('sales'); }}
+        onOpenWalletRow={(id) => openWallet(id)}
       />;
     }
   };
@@ -1453,7 +1460,7 @@ function SyncBadge({ state }) {
   return <span className={`sync-badge sync-${state}`} title={state === 'offline' ? 'البيانات المعروضة من التخزين المحلي وقد تحتاج اتصالًا للمزامنة' : ''}><i />{text}</span>;
 }
 
-function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeliver, onUndoDelivery, onSkipDelivery, onRestoreDelivery }) {
+function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeliver, onUndoDelivery, onSkipDelivery, onRestoreDelivery, onOpenWallet, initialTransactionId, onAfterDeliver }) {
   const [walletId, setWalletId] = useState('');
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState(null);
@@ -1474,6 +1481,22 @@ function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeli
   const visible = scoped.filter((transaction) => !normalized
     || `${transaction.counterparty || ''} ${transaction.note || ''}`.toLocaleLowerCase('ar').includes(normalized));
   const deliveredToday = deliveriesOn(transactions, selectedDate);
+  const handledTarget = useRef('');
+  useEffect(() => {
+    if (!initialTransactionId || handledTarget.current === initialTransactionId) return undefined;
+    handledTarget.current = initialTransactionId;
+    const target = pending.find((transaction) => transaction.id === initialTransactionId);
+    if (!target) return undefined;
+    setWalletId(target.walletId);
+    setDialog({
+      transaction: target,
+      name: target.counterparty || '',
+      amount: centsToInput(target.amountCents),
+      profit: '',
+      error: '',
+    });
+    return undefined;
+  }, [initialTransactionId, pending]);
 
   const openDialog = (transaction) => {
     setDialog({
@@ -1505,6 +1528,7 @@ function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeli
       time,
     });
     setDialog(null);
+    if (typeof onAfterDeliver === 'function') onAfterDeliver();
   };
 
   return <div className="stack-lg deliver-page">
@@ -1516,7 +1540,7 @@ function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeli
     {!walletId && <div className="pick-grid">
       {choices.length ? choices.map((choice) => {
         const info = byWallet.get(choice.id) || empty;
-        return <button key={choice.id} type="button" className="pick-chip pick-chip-tall" onClick={() => { setWalletId(choice.id); setQuery(''); }}>
+        return <button key={choice.id} type="button" className="pick-chip pick-chip-tall" onClick={() => onOpenWallet(choice.id)}>
           <strong>{choice.name}</strong><span className="pick-count">{arabicDigits(info.count)}</span><span className="pick-total">{formatMoney(info.amountCents)}</span>
         </button>;
       }) : <p className="muted-text">مفيش محافظ لسه.</p>}
@@ -1596,6 +1620,7 @@ function WalletsSection({ tab, setTab, ...props }) {
       walletFilter={props.walletFilter} setWalletFilter={props.setWalletFilter}
       dateFilter={props.dateFilter} setDateFilter={props.setDateFilter}
       onAdd={props.onAddTransaction} onEdit={props.onEditTransaction} onDelete={props.onDeleteTransaction}
+      onOpenWallet={props.onOpenWalletWallet}
     />}
     {tab === 'closing' && <>
       <InventoryBlock summary={props.inventory} selectedDate={props.selectedDate} onSave={props.onSaveDrawer} busy={props.drawerBusy} />
@@ -1618,7 +1643,7 @@ function HomePage({
   selectedDate, setSelectedDate, period, setPeriod, summary, profitEvents, series, backup,
   cash, walletPositions = [],
   onDeliver, onReceipt, onCharge, onOpenWallets, onOpenMachine, onOpenDrawer,
-  onOpenDetail, onOpenSettings, onOpenSales,
+  onOpenDetail, onOpenSettings, onOpenSales, onOpenWalletRow,
 }) {
   const money = (cents) => formatMoney(cents);
   const [pickedDays, setPickedDays] = useState([selectedDate]);
@@ -1686,10 +1711,10 @@ function HomePage({
     {walletPositions.length > 0 && <>
       <h3 className="home-section-title">المحافظ — اللي فيها واللي فاضل</h3>
       <div className="simple-list wallet-cash-list">
-        {walletPositions.map((row) => <div className="list-row" key={row.id}>
+        {walletPositions.map((row) => <button type="button" className="list-row wallet-row-button" key={row.id} onClick={() => onOpenWalletRow(row.id)}>
           <div><strong>{row.name}</strong><small>اتسلّم منها {arabicDigits(row.deliveredCount)} · {money(row.deliveredCents)}</small></div>
           <div className="row-totals"><strong>{money(row.balanceCents)}</strong><small>فاضل بعد اللي لسه ما استلموش {money(row.leftCents)}</small></div>
-        </div>)}
+        </button>)}
       </div>
     </>}
 
@@ -2027,49 +2052,81 @@ function WalletsPage({ wallets, data, selectedDate, busy, balanceForWallet, onAd
 }
 
 function WalletDetailPage({ wallet, transactions, selectedDate, balance, day, onBack, onDeliver, onUndoDelivery }) {
+  const money = (cents) => formatMoney(cents);
   const [query, setQuery] = useState('');
-  const [fromDate, setFromDate] = useState('');
-  const [toDate, setToDate] = useState('');
-  const summary = walletClientSummary({
-    walletId: wallet.id, transactions, from: fromDate || null, to: toDate || null,
-  });
-  const needle = query.trim().toLocaleLowerCase('ar');
-  const matches = (transaction) => !needle
-    || `${transaction.counterparty || ''} ${transaction.note || ''}`.toLocaleLowerCase('ar').includes(needle);
-  const pending = summary.pending.filter(matches);
-  const received = summary.received.filter(matches);
+  const [period, setPeriod] = useState(PERIOD.day);
+  const detail = walletDetail({ walletId: wallet.id, transactions, date: selectedDate, period });
+  const client = walletClientSummary({ walletId: wallet.id, transactions });
+  const pending = client.pending;
+  const delivered = client.received;
   const currentBalance = day ? day.expectedBalanceCents : balance;
-  return <div className="stack-lg">
+  const needle = query.trim().toLocaleLowerCase('ar');
+  const movements = detail.movements.filter((transaction) => !needle
+    || `${transaction.counterparty || ''} ${transaction.note || ''}`.toLocaleLowerCase('ar').includes(needle));
+  return <div className="stack-lg wallet-page">
     <div className="section-heading">
       <div><span className="section-kicker">حساب واحد بالتفصيل</span><h2>{wallet.name}</h2></div>
       <button className="button button-outline" onClick={onBack}><ArrowRight size={16} /> كل المحافظ</button>
     </div>
-    <section className="summary-grid">
-      <SummaryCard title="الرصيد" value={currentBalance == null ? '—' : formatMoney(currentBalance)} icon={Wallet} tone="teal" caption={`آخر ${selectedDate}`} />
-      <SummaryCard title="إجمالي التحويلات الداخلة" value={formatMoney(summary.transferredInCents)} icon={ArrowDownLeft} tone="green" caption="تحويلات جاية من عملاء" />
-      <SummaryCard title="إجمالي التحويلات الخارجة" value={formatMoney(summary.transferredOutCents)} icon={ArrowUpRight} tone="red" caption="تحويلات رايحة لعملاء" />
-      <SummaryCard title="الربح" value={formatMoney(summary.profitCents)} icon={BadgeDollarSign} tone="purple" caption="من التحويلات في الفترة المختارة" />
+
+    <section className="wallet-hero" style={{ '--wallet-color': wallet.color || '#0f766e' }}>
+      <div className="wallet-hero-copy">
+        <span className="wallet-hero-kind">{wallet.kind || 'محفظة إلكترونية'}</span>
+        <strong>{wallet.name}</strong>
+        <small dir="ltr">{wallet.number || '—'}</small>
+      </div>
+      <div className="wallet-hero-balance">
+        <span>الرصيد الحالي</span>
+        <strong className={currentBalance != null && currentBalance < 0 ? 'negative' : ''}>{currentBalance == null ? '—' : money(currentBalance)}</strong>
+        {currentBalance == null && <small>قبل تاريخ البداية: {wallet.startDate}</small>}
+      </div>
     </section>
-    <div className="simple-list">
-      <div className="list-row"><div><strong>إجمالي المسلَّم للعملاء</strong><small>كاش خرج من الدرج بعد خصم ربحك</small></div><strong>{formatMoney(summary.deliveredCents)}</strong></div>
-      <div className="list-row"><div><strong>مستحق معلّق</strong><small>تحويلات لسه ما اتسلمتش من المحفظة دي</small></div><strong className="negative">{formatMoney(summary.pendingCents)}</strong></div>
-    </div>
-    <div className="filter-bar">
-      <label className="search-field"><Search size={17} /><input placeholder="ابحث باسم العميل أو الملاحظة" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-      <label className="select-field">من<input className="plain-date" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /></label>
-      <label className="select-field">إلى<input className="plain-date" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /></label>
-      <button className="button button-quiet" onClick={() => { setQuery(''); setFromDate(''); setToDate(''); }}>مسح الفلاتر</button>
-    </div>
+
     <section>
-      <div className="section-heading"><div><span className="section-kicker">مستنيين التسليم</span><h2>تحويلات لسه ما اتسلمتش</h2></div></div>
-      {pending.length ? <div className="simple-list">{pending.map((transaction) => <PendingRow key={transaction.id} transaction={transaction} wallets={[wallet]} onDeliver={onDeliver} />)}</div> : <p className="muted-text">مفيش تحويلات معلّقة في الفترة المختارة.</p>}
+      <div className="section-heading">
+        <div><span className="section-kicker">منتظرينك</span><h3>لسه ما استلموش</h3><small className="muted-text">{arabicDigits(pending.length)} تحويل · {money(detail.pendingCents)}</small></div>
+      </div>
+      {pending.length ? <div className="simple-list">{pending.map((transaction) => <div className="list-row" key={transaction.id}>
+        <div><strong>{transaction.counterparty || 'عميل بدون اسم'}</strong><small>{transaction.date} {transaction.time}</small></div>
+        <div className="button-row"><strong>{money(transaction.amountCents)}</strong><button type="button" className="button button-small button-primary" onClick={() => onDeliver(transaction)}><HandCoins size={14} /> تسليم</button></div>
+      </div>)}</div> : <p className="muted-text">مفيش تحويلات لسه ما اتسلمتش على المحفظة دي.</p>}
     </section>
+
     <section>
-      <div className="section-heading"><div><span className="section-kicker">اتسلّمت</span><h2>تحويلات تم تسليمها</h2></div></div>
-      {received.length ? <div className="simple-list">{received.map((transaction) => <div className="list-row" key={transaction.id}>
-        <div><strong>{transaction.counterparty || 'عميل بدون اسم'}</strong><small>{transaction.date} {transaction.time} · سلّمت {formatMoney(handedCentsOf(transaction))} · ربح {formatMoney(transaction.profitCents || 0)}{transaction.deliveredDate ? ` · التسليم ${transaction.deliveredDate}` : ''}</small></div>
-        <div className="button-row"><strong>{formatMoney(transaction.amountCents)}</strong><button className="button button-small button-quiet" onClick={() => onUndoDelivery(transaction)}><Undo2 size={14} /> تراجع</button></div>
-      </div>)}</div> : <p className="muted-text">مفيش تحويلات مسلّمة في الفترة المختارة.</p>}
+      <div className="section-heading">
+        <div><span className="section-kicker">خلصوا</span><h3>اتسلّموا</h3><small className="muted-text">{arabicDigits(delivered.length)} تحويل · {money(client.deliveredCents)}</small></div>
+      </div>
+      {delivered.length ? <div className="simple-list">{delivered.slice(0, 30).map((transaction) => <div className="list-row" key={transaction.id}>
+        <div><strong>{transaction.counterparty || 'عميل بدون اسم'}</strong><small>استلم {money(handedCentsOf(transaction))} · {transaction.deliveredDate} {transaction.deliveredTime || ''} · ربح {money(transaction.profitCents || 0)}</small></div>
+        <div className="button-row"><strong>{money(transaction.amountCents)}</strong><button type="button" className="button button-small button-quiet" onClick={() => onUndoDelivery(transaction)}><Undo2 size={14} /> تراجع</button></div>
+      </div>)}</div> : <p className="muted-text">مفيش تحويلات اتسلمت من المحفظة دي.</p>}
+      {delivered.length > 30 && <p className="muted-text">معروض آخر ٣٠ تسليم؛ الباقي في سجل الحركة تحت.</p>}
+    </section>
+
+    <section>
+      <div className="section-heading"><div><span className="section-kicker">أرقام المحفظة</span><h3>الفترة</h3></div></div>
+      <div className="segmented period-filter" role="tablist" aria-label="فترة أرقام المحفظة">
+        {[['day', 'النهارده'], ['week', 'الأسبوع'], ['month', 'الشهر']].map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={period === id} className={period === id ? 'segmented-active' : ''} onClick={() => setPeriod(id)}>{label}</button>)}
+      </div>
+      <div className="mini-grid wallet-numbers">
+        <div className="mini-card mini-card-static"><span>دخل</span><strong className="positive">{money(detail.incomingCents)}</strong></div>
+        <div className="mini-card mini-card-static"><span>خرج</span><strong className="negative">{money(detail.outgoingCents)}</strong></div>
+        <div className="mini-card mini-card-static"><span>اتسلّم</span><strong>{arabicDigits(detail.deliveredCount)} · {money(detail.deliveredCents)}</strong></div>
+        <div className="mini-card mini-card-static"><span>لسه ما استلموش</span><strong>{arabicDigits(detail.pendingCount)} · {money(detail.pendingCents)}</strong></div>
+        <div className="mini-card mini-card-static"><span>المكسب</span><strong className="positive">{money(detail.profitCents)}</strong></div>
+      </div>
+    </section>
+
+    <section>
+      <div className="section-heading"><div><span className="section-kicker">السجل الكامل</span><h3>كل الحركة</h3></div><small className="muted-text">{arabicDigits(movements.length)} حركة</small></div>
+      <label className="search-field"><Search size={17} /><input placeholder="ابحث بالاسم أو الملاحظة" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+      {movements.length ? <div className="simple-list">{movements.map((transaction) => {
+        const delta = signedWalletDelta(transaction, wallet.id);
+        return <div className="list-row" key={transaction.id}>
+          <div><strong>{transaction.counterparty || movementLabel(transaction, wallet.id)}</strong><small>{movementLabel(transaction, wallet.id)} · {transaction.date} {transaction.time}</small></div>
+          <strong className={delta < 0 ? 'negative' : 'positive'}>{delta < 0 ? '−' : '+'}{money(Math.abs(delta))}</strong>
+        </div>;
+      })}</div> : <p className="muted-text">مفيش حركات مطابقة للبحث.</p>}
     </section>
   </div>;
 }
@@ -2079,7 +2136,7 @@ function LimitLine({ label, used, limit }) {
   return <div className="limit-line"><div><span>{label}</span><strong className={used > limit ? 'negative' : ''}>{formatMoney(used)} / {formatMoney(limit)}</strong></div><div className="progress-track"><span className={used > limit ? 'progress-danger' : ''} style={{ width: `${percent}%` }} /></div>{used > limit && <small className="warning-text">تم تجاوز الحد المحدد</small>}</div>;
 }
 
-function TransactionsPage({ transactions, wallets, search, setSearch, walletFilter, setWalletFilter, dateFilter, setDateFilter, onAdd, onEdit, onDelete }) {
+function TransactionsPage({ transactions, wallets, search, setSearch, walletFilter, setWalletFilter, dateFilter, setDateFilter, onAdd, onEdit, onDelete, onOpenWallet }) {
   const filtered = transactions.filter((tx) => {
     const needle = search.toLocaleLowerCase('ar');
     const matchesText = !needle || `${tx.counterparty || ''} ${tx.note || ''}`.toLocaleLowerCase('ar').includes(needle);
@@ -2093,7 +2150,7 @@ function TransactionsPage({ transactions, wallets, search, setSearch, walletFilt
   </div>;
 }
 
-function TransactionList({ transactions, wallets, onEdit, onDelete, showActions = false, tableMode = false }) {
+function TransactionList({ transactions, wallets, onEdit, onDelete, showActions = false, tableMode = false, onOpenWallet }) {
   if (!transactions.length) return <EmptyState title="لا توجد عمليات بعد" text="ستظهر هنا كل الحركات المسجلة." />;
   const walletName = (id) => wallets.find((wallet) => wallet.id === id)?.name || 'محفظة محذوفة أو مؤرشفة';
   return <div className={`transaction-list ${tableMode ? 'transaction-list-table' : ''}`}>
@@ -2107,7 +2164,9 @@ function TransactionList({ transactions, wallets, onEdit, onDelete, showActions 
     return <article className="transaction-row" key={tx.id}>
       <div className={`transaction-type-icon ${transfer ? 'type-transfer' : incoming ? 'type-in' : 'type-out'}`}>{transfer ? <ArrowLeftRight size={18} /> : incoming ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}</div>
       <div className="transaction-main"><strong>{transfer ? 'تحويل بين محافظي' : tx.counterparty || (incoming ? 'مبلغ داخل' : 'مصروف أو تحويل')}</strong><span>{transfer ? 'تحويل داخلي' : incoming ? 'داخل' : 'خارج'}{isClientReceive(tx) ? ` · ${clientStatusLabel(tx)}` : isClientSend(tx) ? ' · تحويل لعميل' : ''}{tx.note ? ` • ${tx.note}` : ''}</span></div>
-      <div className="transaction-wallet">{walletDescription}</div>
+      {transfer || !onOpenWallet
+        ? <div className="transaction-wallet">{walletDescription}</div>
+        : <div className="transaction-wallet"><button type="button" className="wallet-link" onClick={() => onOpenWallet(tx.walletId)}>{walletName(tx.walletId)}</button></div>}
       <div className="transaction-meta"><strong className={transfer ? '' : incoming ? 'positive' : 'negative'}>{incoming ? '+' : transfer ? '' : '−'}{formatMoney(tx.amountCents)}</strong><small>{tx.date} · {tx.time}</small></div>
       {showActions && <div className="row-actions"><button className="icon-button" title="تعديل" onClick={() => onEdit(tx)}><Settings size={16} /></button><button className="icon-button danger-icon" title="إخفاء العملية" onClick={() => window.confirm('سيتم إخفاء العملية وإعادة احتساب الرصيد. متابعة؟') && onDelete(tx)}><Trash2 size={16} /></button></div>}
     </article>;
@@ -2202,7 +2261,7 @@ function Variance({ value }) {
   return <span className={value < 0 ? 'variance-short' : 'variance-over'}>{value < 0 ? 'عجز ' : 'زيادة '}{formatMoney(Math.abs(value))}</span>;
 }
 
-function ReportsPage({ transactions, wallets, cards, cardTransactions, search, setSearch, walletFilter, setWalletFilter, dateFilter, setDateFilter, onExcel, onYearlyExcel }) {
+function ReportsPage({ transactions, wallets, cards, cardTransactions, search, setSearch, walletFilter, setWalletFilter, dateFilter, setDateFilter, onExcel, onYearlyExcel, onOpenWallet }) {
   const [reportMode, setReportMode] = useState('monthly');
   const [year, setYear] = useState(today().slice(0, 4));
   const [month, setMonth] = useState(dateMonth(today()));
@@ -2230,7 +2289,7 @@ function ReportsPage({ transactions, wallets, cards, cardTransactions, search, s
     <div className="report-filters no-print"><label>الشهر<input type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></label><label className="search-field"><Search size={17} /><input placeholder="بحث بالاسم أو الملاحظة" value={search} onChange={(event) => setSearch(event.target.value)} /></label><label className="select-field"><Filter size={16} /><select value={walletFilter} onChange={(event) => setWalletFilter(event.target.value)}><option value="">كل المحافظ</option>{wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}</select></label><label>يوم محدد<input type="date" value={dateFilter} onChange={(event) => setDateFilter(event.target.value)} /></label></div>
     <div className="summary-grid report-summary"><SummaryCard title="إجمالي الداخل الخارجي" value={formatMoney(summary.in)} icon={ArrowDownLeft} tone="green" caption="لا يشمل التحويلات الداخلية" /><SummaryCard title="إجمالي الخارج الخارجي" value={formatMoney(summary.out)} icon={ArrowUpRight} tone="red" caption="لا يشمل التحويلات الداخلية" /><SummaryCard title="تحويلات داخلية" value={formatMoney(summary.transfers)} icon={ArrowLeftRight} tone="teal" caption="مستبعدة من إجمالي التدفق" /><SummaryCard title="سحوبات الكروت" value={formatMoney(cardSpent)} icon={Banknote} tone="purple" caption={`${cards.length} كارت`} /></div>
     <div className="section-heading"><div><h2>تفاصيل العمليات</h2></div></div>
-    <TransactionList transactions={selectedTransactions} wallets={wallets} tableMode />
+    <TransactionList transactions={selectedTransactions} wallets={wallets} tableMode onOpenWallet={onOpenWallet} />
     <div className="section-heading"><div><h2>سحوبات الكروت</h2></div></div>
     {selectedCardTransactions.length ? <div className="transaction-list">{selectedCardTransactions.map((tx) => <article className="transaction-row" key={tx.id}><div className={`transaction-type-icon ${isMachineFeed(tx) ? 'type-in' : 'type-out'}`}>{isMachineFeed(tx) ? <RefreshCw size={18} /> : <ArrowUpRight size={18} />}</div><div className="transaction-main"><strong>{cards.find((card) => card.id === tx.cardId)?.name || 'كارت مؤرشف'}</strong><span>{isMachineFeed(tx) ? 'تغذية مكنة' : 'شحن مكنة'}{tx.note ? ` • ${tx.note}` : ''}</span></div><div className="transaction-meta"><strong className={isMachineFeed(tx) ? 'positive' : 'negative'}>{isMachineFeed(tx) ? '+' : '−'}{formatMoney(tx.amountCents)}</strong><small>{tx.date} · {tx.time}</small></div></article>)}</div> : <p className="muted-text">لا توجد حركات مكنة مطابقة للفلاتر.</p>}
     </> : <YearlyReport report={yearly} year={year} onYearChange={setYear} />}
