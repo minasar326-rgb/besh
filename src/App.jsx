@@ -23,7 +23,7 @@ import {
   FEED_SOURCE, FEED_SOURCE_LABELS, MACHINE_KIND, isMachineCharge, isMachineFeed,
   machineProfitPeriods, machineTotals,
 } from './lib/machine';
-import { PERIOD, homeSummary, profitEvents, profitEventLabel } from './lib/home';
+import { PERIOD, dailySeries, homeSummary, profitEvents, profitEventLabel, seriesTotals } from './lib/home';
 import { inventorySummary } from './lib/drawer';
 import { BACKUP_RECORD_ID, backupAgeLabel, backupRecordFields, backupStatus } from './lib/backup';
 import { AR_MONTHS, yearlyReport } from './lib/yearlyReport';
@@ -380,6 +380,12 @@ function App() {
     walletsTotalCents,
     machineCents: machineBalanceCents,
     drawerCents: inventory.expectedDrawerCents,
+  });
+  const homeSeries = dailySeries({
+    transactions: activeTransactions,
+    cardTransactions: activeCardTransactions,
+    date: selectedDate,
+    days: 14,
   });
   const homeProfitEvents = profitEvents({
     transactions: activeTransactions,
@@ -994,6 +1000,7 @@ function App() {
       default: return <HomePage
         selectedDate={selectedDate} setSelectedDate={setSelectedDate}
         period={homePeriod} setPeriod={setHomePeriod} summary={homeStats} profitEvents={homeProfitEvents}
+        series={homeSeries}
         backup={backupDue ? backup : { ...backup, showReminder: false }}
         onOpenSettings={() => setPage('settings')}
         onDeliver={() => setPage('deliver')}
@@ -1276,11 +1283,20 @@ function WalletsSection({ tab, setTab, ...props }) {
 }
 
 function HomePage({
-  selectedDate, setSelectedDate, period, setPeriod, summary, profitEvents, backup,
+  selectedDate, setSelectedDate, period, setPeriod, summary, profitEvents, series, backup,
   onDeliver, onReceipt, onCharge, onOpenWallets, onOpenMachine, onOpenDrawer,
   onOpenDetail, onOpenSettings,
 }) {
   const money = (cents) => formatMoney(cents);
+  const [pickedDays, setPickedDays] = useState([selectedDate]);
+  useEffect(() => { setPickedDays([selectedDate]); }, [selectedDate]);
+  const totals = seriesTotals(series, pickedDays);
+  const peak = Math.max(1, ...series.map((day) => Math.abs(day.profitCents)));
+  const toggleDay = (date) => setPickedDays((current) => {
+    if (!current.includes(date)) return [...current, date].sort();
+    if (current.length === 1) return current;
+    return current.filter((value) => value !== date);
+  });
   return <div className="stack-lg home-simple">
     <div className="home-head">
       <label className="date-picker"><CalendarDays size={16} /><input type="date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value)} /></label>
@@ -1307,6 +1323,29 @@ function HomePage({
       <div className="profit-split">
         <span>من التسليم <b>{money(summary.deliveryProfitCents)}</b></span>
         <span>من فوري <b>{money(summary.machineProfitCents)}</b></span>
+      </div>
+    </section>
+
+    <section className="home-chart">
+      <div className="chart-head">
+        <h3>اليوم بيوم</h3>
+        <span>{arabicDigits(totals.days)} {totals.days === 1 ? 'يوم' : 'أيام'} · مكسب {money(totals.profitCents)}</span>
+      </div>
+      <div className="chart-bars" role="group" aria-label="آخر أسبوعين — دوس على أي يوم تجمعه مع غيره">
+        {series.map((day) => {
+          const active = pickedDays.includes(day.date);
+          const height = Math.max(4, Math.round((Math.abs(day.profitCents) / peak) * 100));
+          return <button key={day.date} type="button" aria-pressed={active} title={`${day.date} · ${money(day.profitCents)}`} className={`chart-bar ${active ? 'chart-bar-active' : ''} ${day.profitCents < 0 ? 'chart-bar-negative' : ''}`} onClick={() => toggleDay(day.date)}>
+            <span className="chart-bar-fill" style={{ height: `${height}%` }} />
+            <small>{arabicDigits(Number(day.date.slice(8)))}</small>
+          </button>;
+        })}
+      </div>
+      <div className="chart-totals">
+        <div><span>دخل</span><strong>{money(totals.incomingCents)}</strong></div>
+        <div><span>خرج</span><strong>{money(totals.outgoingCents)}</strong></div>
+        <div><span>اتسلّم</span><strong>{arabicDigits(totals.deliveredCount)} · {money(totals.deliveredCents)}</strong></div>
+        <div><span>مكسب فوري</span><strong>{money(totals.machineProfitCents)}</strong></div>
       </div>
     </section>
 

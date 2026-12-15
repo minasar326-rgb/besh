@@ -127,6 +127,56 @@ export function homeSummary({
   };
 }
 
+
+/** سلسلة يوم بيوم لآخر نافذة أيام، بنفس مصادر أرقام الرئيسية. */
+export function dailySeries({ transactions = [], cardTransactions = [], date, days = 14 }) {
+  const end = toDate(date);
+  const liveTransactions = live(transactions);
+  const liveCardTransactions = live(cardTransactions);
+  const dates = [];
+  for (let index = days - 1; index >= 0; index -= 1) {
+    dates.push(isoDate(new Date(end.getTime() - index * DAY_MS)));
+  }
+  return dates.map((day) => {
+    const dayTransactions = liveTransactions.filter((transaction) => transaction.date === day);
+    const deliveries = liveTransactions.filter((transaction) => isReceivedReceipt(transaction) && transaction.deliveredDate === day);
+    const incomingCents = dayTransactions.filter((transaction) => transaction.type === 'in').reduce((sum, transaction) => sum + amountOf(transaction), 0);
+    const outgoingCents = dayTransactions.filter((transaction) => transaction.type === 'out').reduce((sum, transaction) => sum + amountOf(transaction), 0);
+    const deliveredCents = deliveries.reduce((sum, transaction) => sum + amountOf(transaction), 0);
+    const deliveryProfitCents = deliveries.reduce((sum, transaction) => sum + profitOf(transaction), 0);
+    const machineProfitCents = liveCardTransactions
+      .filter((transaction) => isMachineCharge(transaction) && transaction.date === day)
+      .reduce((sum, transaction) => sum + profitOf(transaction), 0);
+    return {
+      date: day,
+      incomingCents,
+      outgoingCents,
+      deliveredCount: deliveries.length,
+      deliveredCents,
+      deliveryProfitCents,
+      machineProfitCents,
+      profitCents: deliveryProfitCents + machineProfitCents,
+    };
+  });
+}
+
+/** إجمالي الأيام المختارة من السلسلة. */
+export function seriesTotals(series = [], selectedDates = []) {
+  const picked = new Set(selectedDates);
+  const rows = series.filter((row) => picked.has(row.date));
+  const sum = (pick) => rows.reduce((total, row) => total + pick(row), 0);
+  return {
+    days: rows.length,
+    profitCents: sum((row) => row.profitCents),
+    deliveryProfitCents: sum((row) => row.deliveryProfitCents),
+    machineProfitCents: sum((row) => row.machineProfitCents),
+    incomingCents: sum((row) => row.incomingCents),
+    outgoingCents: sum((row) => row.outgoingCents),
+    deliveredCents: sum((row) => row.deliveredCents),
+    deliveredCount: sum((row) => row.deliveredCount),
+  };
+}
+
 /** نص قصير لسطر المكسب: «كسبت ٢٠ من تسليم ٢٠٠ لمينا (فودافون كاش)». */
 export function profitEventLabel(event, formatMoney) {
   const profit = formatMoney(event.profitCents);

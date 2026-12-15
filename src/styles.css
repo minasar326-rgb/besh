@@ -458,3 +458,36 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
 /* الحركة أربع كروت في صف على الكمبيوتر واتنين على الموبايل. */
 .mini-grid-four { grid-template-columns: repeat(4, 1fr); }
 @media (max-width: 900px) { .mini-grid-four { grid-template-columns: repeat(2, 1fr); } }
+
+/* رسم اليوم بيوم: عمود لكل يوم، والضغط على الأيام بيجمعهم. */
+.home-chart { display: grid; gap: 8px; padding: 13px 14px; border: 1px solid #e8edef; border-radius: 14px; background: #fff; }
+.chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.chart-head h3 { margin: 0; color: #27343a; font-size: 12px; }
+.chart-head span { color: #0f766e; font-size: 10px; font-weight: 700; }
+.chart-bars { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; align-items: end; gap: 4px; height: 92px; }
+.chart-bar { display: grid; grid-template-rows: 1fr auto; align-items: end; gap: 3px; height: 100%; padding: 0; border: 0; border-radius: 7px; background: transparent; color: #899499; font: inherit; cursor: pointer; }
+.chart-bar-fill { display: block; width: 100%; min-height: 4px; border-radius: 5px 5px 2px 2px; background: #cfe8e3; transition: background .15s ease; }
+.chart-bar small { font-size: 8px; line-height: 1; }
+.chart-bar:hover .chart-bar-fill { background: #a9d8cf; }
+.chart-bar-active .chart-bar-fill { background: #0f766e; }
+.chart-bar-active small { color: #0f766e; font-weight: 700; }
+.chart-bar-negative .chart-bar-fill { background: #f3c9c4; }
+.chart-bar-negative.chart-bar-active .chart-bar-fill { background: #b4443a; }
+.chart-totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-top: 7px; border-top: 1px solid #f0f2f3; }
+.chart-totals span { display: block; color: #899499; font-size: 9px; }
+.chart-totals strong { display: block; margin-top: 2px; color: #27343a; font-size: 10px; overflow-wrap: anywhere; }
+.dark .home-chart { background: #192427; border-color: #2b393d; }
+.dark .chart-head h3, .dark .chart-totals strong { color: #dbe7e6; }
+.dark .chart-totals { border-color: #223034; }
+.dark .chart-bar-fill { background: #2f5c56; }
+.dark .chart-bar-active .chart-bar-fill { background: #79d4c6; }
+@media (max-width: 720px) {
+  .chart-bars { height: 78px; gap: 3px; }
+  .chart-bar small { font-size: 7px; }
+  .chart-totals { grid-template-columns: repeat(2, 1fr); }
+}
+
+/* أعمدة الرسم تفضل رفيعة مهما اتوسعت الشاشة. */
+.chart-bar { justify-items: center; }
+.chart-bar-fill { max-width: 26px; }
+.chart-bar small { text-align: center; }

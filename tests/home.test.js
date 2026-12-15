@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PERIOD, homeSummary, periodRange, profitEvents, profitEventLabel } from '../src/lib/home.js';
+import { PERIOD, dailySeries, homeSummary, periodRange, profitEvents, profitEventLabel, seriesTotals } from '../src/lib/home.js';
 
 const money = (cents) => `${(cents / 100).toFixed(2)} ج.م`;
 
@@ -103,5 +103,50 @@ describe('profit events', () => {
       wallets,
     });
     expect(events).toHaveLength(0);
+  });
+});
+
+describe('daily series', () => {
+  const transactions = [
+    tx({ id: 'in-14', amountCents: 20000, date: '2026-12-14' }),
+    tx({ id: 'in-13', amountCents: 50000, date: '2026-12-13' }),
+    tx({ id: 'out-13', type: 'out', amountCents: 10000, date: '2026-12-13' }),
+    delivery({ id: 'del-14', date: '2026-12-10', deliveredDate: '2026-12-14', profitCents: 2000 }),
+    delivery({ id: 'del-13', date: '2026-12-09', deliveredDate: '2026-12-13', amountCents: 30000, profitCents: 5000 }),
+    delivery({ id: 'cancelled', date: '2026-12-09', receiptStatus: 'pending', deliveredDate: null, profitCents: 0 }),
+  ];
+  const cardTransactions = [charge({ id: 'c14', profitCents: 200, date: '2026-12-14' }), charge({ id: 'c13', profitCents: 400, date: '2026-12-13' })];
+
+  it('gives one row per day, oldest first, ending on the selected date', () => {
+    const series = dailySeries({ transactions, cardTransactions, date: '2026-12-14', days: 3 });
+    expect(series.map((row) => row.date)).toEqual(['2026-12-12', '2026-12-13', '2026-12-14']);
+  });
+
+  it('puts each figure on its own day and leaves cancelled deliveries out', () => {
+    const series = dailySeries({ transactions, cardTransactions, date: '2026-12-14', days: 3 });
+    const day14 = series.find((row) => row.date === '2026-12-14');
+    const day13 = series.find((row) => row.date === '2026-12-13');
+    expect(day14.incomingCents).toBe(20000);
+    expect(day14.deliveredCount).toBe(1);
+    expect(day14.deliveryProfitCents).toBe(2000);
+    expect(day14.machineProfitCents).toBe(200);
+    expect(day14.profitCents).toBe(2200);
+    expect(day13.outgoingCents).toBe(10000);
+    expect(day13.deliveryProfitCents).toBe(5000);
+    expect(day13.profitCents).toBe(5400);
+  });
+
+  it('agrees with the home summary for the same day', () => {
+    const series = dailySeries({ transactions, cardTransactions, date: '2026-12-14', days: 2 });
+    const summary = homeSummary({ transactions, cardTransactions, date: '2026-12-14', period: PERIOD.day });
+    expect(series[1].profitCents).toBe(summary.profitCents);
+    expect(series[1].incomingCents).toBe(summary.incomingCents);
+  });
+
+  it('adds up exactly the days that are selected', () => {
+    const series = dailySeries({ transactions, cardTransactions, date: '2026-12-14', days: 3 });
+    expect(seriesTotals(series, ['2026-12-14'])).toMatchObject({ days: 1, profitCents: 2200, incomingCents: 20000 });
+    expect(seriesTotals(series, ['2026-12-13', '2026-12-14'])).toMatchObject({ days: 2, profitCents: 7600, outgoingCents: 10000, deliveredCount: 2 });
+    expect(seriesTotals(series, [])).toMatchObject({ days: 0, profitCents: 0 });
   });
 });
