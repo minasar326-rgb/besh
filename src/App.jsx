@@ -1659,6 +1659,11 @@ function HomePage({
       </div>
     </section>
 
+    <button type="button" className="home-entry" onClick={onOpenSales}>
+      <span className="home-entry-icon"><Coins size={18} /></span>
+      <span className="home-entry-copy"><strong>المبيعات والشكك</strong><small>بيع جديد · سجل المبيعات · شكك العملاء</small></span>
+    </button>
+
     <section className="cash-card">
       <div className="cash-grid">
         <div className="cash-cell"><span>كاش إن</span><strong className="positive">{money(cash.cashInCents)}</strong></div>
@@ -1731,11 +1736,6 @@ function HomePage({
       <div><strong>{profitEventLabel(event, formatMoney)}</strong><small>{event.date}{event.time ? ` · ${event.time}` : ''}</small></div>
       <strong className="positive">+{money(event.profitCents)}</strong>
     </div>)}</div> : <p className="muted-text">مفيش مكاسب في الفترة دي.</p>}
-
-    <h3 className="home-section-title">كمان</h3>
-    <div className="mini-grid mini-grid-one">
-      <button type="button" className="mini-card" onClick={onOpenSales}><span>المبيعات والشكك</span><strong>بيع جديد · سجل المبيعات · شكك العملاء</strong></button>
-    </div>
 
     {backup?.showReminder && <button type="button" className="home-alert" onClick={onOpenSettings}>
       <ShieldCheck size={16} />

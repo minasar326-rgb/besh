@@ -530,3 +530,15 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
 .period-filter-four { grid-template-columns: repeat(4, 1fr); }
 .mini-grid-one { grid-template-columns: 1fr; }
 .period-filter-two { grid-template-columns: repeat(2, 1fr); }
+
+/* مدخل المبيعات والشكك — تحت كارت المكسب مباشرة */
+.home-entry { width: 100%; display: flex; align-items: center; gap: 11px; padding: 13px 15px; border: 1px solid #92c8c0; border-radius: 15px; background: #eaf7f5; color: #0f766e; text-align: right; font: inherit; cursor: pointer; transition: .15s ease; }
+.home-entry:hover { background: #d9f3ee; border-color: #0f766e; }
+.home-entry-icon { width: 34px; height: 34px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 11px; background: #0f766e; color: #fff; }
+.home-entry-copy { display: grid; gap: 2px; min-width: 0; }
+.home-entry-copy strong { font-size: 13px; }
+.home-entry-copy small { color: #0f8b7f; font-size: 10px; }
+.dark .home-entry { background: #193d39; border-color: #2a5b55; color: #79d4c6; }
+.dark .home-entry:hover { background: #204b45; border-color: #79d4c6; }
+.dark .home-entry-icon { background: #79d4c6; color: #10211f; }
+.dark .home-entry-copy small { color: #8fd8cd; }
