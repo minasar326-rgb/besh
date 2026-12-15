@@ -941,11 +941,17 @@ function App() {
       default: return <HomePage
         wallets={activeWallets} cards={cards.filter((card) => !card.archivedAt)}
         transactions={activeTransactions} cardTransactions={activeCardTransactions}
-        selectedDate={selectedDate} setSelectedDate={setSelectedDate}
-        inventory={inventory} balanceForCard={balanceForCard}
+        flows={todayFlows} selectedDate={selectedDate} setSelectedDate={setSelectedDate}
+        balanceForWallet={balanceForWallet} balanceForCard={balanceForCard}
+        inventory={inventory} drawerBusy={busy} onSaveDrawer={saveDrawerDay}
         backup={backupDue ? backup : { ...backup, showReminder: false }}
         onBackup={exportBackup} onDismissBackup={dismissBackupReminder}
         onDeliver={() => setPage('deliver')}
+        onUndoDelivery={undoDelivery}
+        onOpenWallet={openWallet}
+        onQuickAdd={(type) => showModal('transaction', null, { initialType: type })}
+        onClientReceipt={() => showModal('transaction', null, { initialType: 'in', clientMode: CLIENT_KIND.receive })}
+        onAddWallet={() => showModal('wallet')}
         onReceipt={() => showModal('transaction', null, { initialType: 'in', clientMode: CLIENT_KIND.receive })}
         onCharge={() => setPage('machine')}
         onAllOperations={() => { setWalletTab('transactions'); setPage('wallets'); }}
@@ -1195,12 +1201,19 @@ function WalletsSection({ tab, setTab, ...props }) {
 }
 
 function HomePage({
-  wallets, cards, transactions, cardTransactions, selectedDate, setSelectedDate,
-  inventory, balanceForCard, onDeliver, onReceipt, onCharge, onAllOperations,
+  wallets, cards, transactions, cardTransactions, flows, selectedDate, setSelectedDate,
+  balanceForWallet, balanceForCard, inventory, drawerBusy, onSaveDrawer,
+  onDeliver, onUndoDelivery, onOpenWallet, onQuickAdd, onClientReceipt, onAddWallet,
+  onReceipt, onCharge, onAllOperations,
   backup, onBackup, onDismissBackup,
 }) {
+  const walletBalances = wallets.map((wallet) => balanceForWallet(wallet)).filter(Number.isSafeInteger);
+  const cardBalances = cards.map((card) => balanceForCard(card)).filter(Number.isSafeInteger);
+  const walletBalance = walletBalances.length === wallets.length ? formatMoney(walletBalances.reduce((sum, balance) => sum + balance, 0)) : 'غير متاح';
+  const cardBalance = cardBalances.length === cards.length ? formatMoney(cardBalances.reduce((sum, balance) => sum + balance, 0)) : 'غير متاح';
   const pending = pendingReceipts(transactions);
   const clientDay = clientDaySummary(transactions, selectedDate);
+  const deliveries = deliveriesOn(transactions, selectedDate);
   const month = selectedDate.slice(0, 7);
   const profitFor = (from, to) => clientProfitCents(transactions, { from, to })
     + cardTransactions.reduce((sum, transaction) => (
@@ -1210,7 +1223,6 @@ function HomePage({
     ), 0);
   const profitToday = profitFor(selectedDate, selectedDate);
   const profitMonth = profitFor(`${month}-01`, `${month}-31`);
-  const cardBalances = cards.map((card) => balanceForCard(card)).filter(Number.isSafeInteger);
   const machineBalance = cardBalances.length === cards.length && cards.length
     ? formatMoney(cardBalances.reduce((sum, balance) => sum + balance, 0))
     : cards.length ? 'غير متاح' : formatMoney(0);
@@ -1228,7 +1240,7 @@ function HomePage({
       </div>
     </section>}
     <section className="home-actions">
-      <button type="button" className="home-action home-action-primary" onClick={onDeliver}>
+      <button type="button" className="home-action home-action-primary" onClick={() => onDeliver()}>
         <span className="home-action-icon"><HandCoins size={26} /></span>
         <strong>تسليم</strong>
         <small>{pending.length ? `${pending.length} تحويل مستني · ${formatMoney(inventory.owedCents)}` : 'مفيش تحويلات مستنية دلوقتي'}</small>
@@ -1251,11 +1263,46 @@ function HomePage({
       <div><span>الدرج المفروض</span><strong>{formatMoney(inventory.expectedDrawerCents)}</strong><small>أول اليوم + حركة النهاردة</small></div>
       <div><span>فوري</span><strong>{machineBalance}</strong><small>{cards.length ? `${cards.length} مكنة` : 'مفيش مكنة مضافة'}</small></div>
     </section>
-    <div className="section-heading"><div><span className="section-kicker">آخر الحركات</span><h2>آخر 5 عمليات</h2></div><button className="button button-outline" onClick={() => onAllOperations()}>كل العمليات</button></div>
+    <section className="summary-grid">
+      <SummaryCard title="رصيد المحافظ" value={walletBalance} icon={Wallet} tone="teal" caption={`${walletBalances.length} من ${wallets.length} محفظة لها رصيد بتاريخ ${selectedDate}`} />
+      <SummaryCard title="داخل التاريخ المحدد" value={formatMoney(flows.incomingCents)} icon={ArrowDownLeft} tone="green" caption="لا يشمل التحويلات الداخلية" />
+      <SummaryCard title="خارج التاريخ المحدد" value={formatMoney(flows.outgoingCents)} icon={ArrowUpRight} tone="red" caption="لا يشمل التحويلات الداخلية" />
+      <SummaryCard title="رصيد الكروت" value={cardBalance} icon={Banknote} tone="purple" caption={`${cardBalances.length} من ${cards.length} كارت لها رصيد بتاريخ ${selectedDate}`} />
+    </section>
+    <section className="quick-actions">
+      <div><div><span className="section-kicker">إضافة سريعة</span><h2>سجّل حركة جديدة</h2></div>
+        <div className="quick-buttons">
+          <button className="quick-button quick-in" onClick={() => onQuickAdd('in')}><ArrowDownLeft size={20} /><span>داخل</span><small>استلام أو تغذية</small></button>
+          <button className="quick-button quick-out" onClick={() => onQuickAdd('out')}><ArrowUpRight size={20} /><span>خارج</span><small>تحويل أو دفع</small></button>
+          <button className="quick-button quick-transfer" onClick={() => onQuickAdd('transfer')}><ArrowLeftRight size={20} /><span>تحويل بين محافظي</span><small>بدون مضاعفة الإجمالي</small></button>
+          <button className="quick-button quick-client" onClick={onClientReceipt}><HandCoins size={20} /><span>تحويل من عميل</span><small>مستحق كاش</small></button>
+        </div>
+      </div>
+    </section>
+    <section className="summary-grid">
+      <SummaryCard title="تحويلات العملاء النهاردة" value={formatMoney(clientDay.amountCents)} icon={HandCoins} tone="teal" caption={`${clientDay.count} تحويل بتاريخ ${selectedDate}`} />
+      <SummaryCard title="تم استلامها" value={`${clientDay.receivedCount} من ${clientDay.count}`} icon={Check} tone="green" caption={formatMoney(clientDay.receivedAmountCents)} />
+      <SummaryCard title="لسه مستنية" value={`${clientDay.leftCount} تحويل`} icon={ClipboardList} tone="red" caption={formatMoney(clientDay.leftAmountCents)} />
+      <SummaryCard title="أرباح النهاردة" value={formatMoney(profitToday)} icon={BadgeDollarSign} tone="purple" caption={`الشهر: ${formatMoney(profitMonth)}`} />
+    </section>
+    <section>
+      <div className="section-heading"><div><span className="section-kicker">مستحقين كاش</span><h2>مستنيين التسليم</h2><p>كل تحويل دخل ومحدش استلمه — بما فيه أيام سابقة.</p></div><div className="button-row"><button className="button button-primary" onClick={onClientReceipt}><Plus size={17} /> تحويل من عميل</button></div></div>
+      {pending.length ? <div className="simple-list">{pending.map((transaction) => <PendingRow key={transaction.id} transaction={transaction} wallets={wallets} onDeliver={onDeliver} />)}</div> : <p className="muted-text">مفيش حد مستني التسليم دلوقتي.</p>}
+    </section>
+    <section>
+      <div className="section-heading"><div><span className="section-kicker">اتسلّمت النهاردة</span><h2>تسليمات اليوم</h2></div></div>
+      {deliveries.length ? <div className="simple-list">{deliveries.map((transaction) => <div className="list-row" key={transaction.id}>
+        <div><strong>{transaction.counterparty || 'عميل بدون اسم'}</strong><small>سلّمت {formatMoney(handedCentsOf(transaction))} · ربح {formatMoney(transaction.profitCents || 0)} · {transaction.deliveredTime || 'بدون وقت'}</small></div>
+        <div className="button-row"><strong className="positive">{formatMoney(handedCentsOf(transaction))}</strong><button className="button button-small button-quiet" onClick={() => onUndoDelivery(transaction)}><Undo2 size={14} /> تراجع</button></div>
+      </div>)}</div> : <p className="muted-text">مفيش تسليمات النهاردة.</p>}
+    </section>
+    <InventoryBlock summary={inventory} selectedDate={selectedDate} onSave={onSaveDrawer} busy={drawerBusy} />
+    <div className="section-heading"><div><span className="section-kicker">حساباتك</span><h2>المحافظ النشطة</h2></div><button className="button button-outline" onClick={onAddWallet}><Plus size={17} /> محفظة جديدة</button></div>
+    {wallets.length ? <div className="wallet-grid">{wallets.map((wallet) => <WalletBalanceCard key={wallet.id} wallet={wallet} balance={balanceForWallet(wallet)} onOpen={() => onOpenWallet(wallet.id)} />)}</div> : <EmptyState title="لسه مفيش محافظ" text="أضف أول محفظة عشان تبدأ تسجيل معاملاتك." />}
+    <div className="section-heading"><div><span className="section-kicker">آخر الحركات</span><h2>العمليات الأخيرة</h2></div><button className="button button-outline" onClick={() => onAllOperations()}>كل العمليات</button></div>
     <TransactionList transactions={transactions.slice(0, 5)} wallets={wallets} />
   </div>;
 }
-
 function daysSince(date) {
   if (!date) return 0;
   const diff = new Date(`${today()}T12:00:00`) - new Date(`${date}T12:00:00`);
