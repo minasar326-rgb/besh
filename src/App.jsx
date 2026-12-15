@@ -39,6 +39,7 @@ import {
 } from './lib/sales';
 import { cashFlow, walletCashPositions } from './lib/cashFlow';
 import { movementLabel, walletDetail } from './lib/walletDetail';
+import { REPORT_COLUMNS, dailyReport, indexLine } from './lib/dailyReport';
 import { AR_MONTHS, yearlyReport } from './lib/yearlyReport';
 
 const today = () => {
@@ -1284,6 +1285,8 @@ function App() {
         search={search} setSearch={setSearch} walletFilter={walletFilter} setWalletFilter={setWalletFilter}
         dateFilter={dateFilter} setDateFilter={setDateFilter} onExcel={exportExcel}
         onYearlyExcel={exportYearlyExcel} onOpenWallet={openWallet}
+        debts={debts} debtPayments={debtPayments} sales={sales}
+        drawerCents={inventory.expectedDrawerCents}
       />;
       case 'sales': {
         const debtsTab = salesTab === 'debts';
@@ -2261,8 +2264,9 @@ function Variance({ value }) {
   return <span className={value < 0 ? 'variance-short' : 'variance-over'}>{value < 0 ? 'عجز ' : 'زيادة '}{formatMoney(Math.abs(value))}</span>;
 }
 
-function ReportsPage({ transactions, wallets, cards, cardTransactions, search, setSearch, walletFilter, setWalletFilter, dateFilter, setDateFilter, onExcel, onYearlyExcel, onOpenWallet }) {
+function ReportsPage({ transactions, wallets, cards, cardTransactions, search, setSearch, walletFilter, setWalletFilter, dateFilter, setDateFilter, onExcel, onYearlyExcel, onOpenWallet, debts = [], debtPayments = [], sales = [], drawerCents = null }) {
   const [reportMode, setReportMode] = useState('monthly');
+  const [reportDay, setReportDay] = useState(today());
   const [year, setYear] = useState(today().slice(0, 4));
   const [month, setMonth] = useState(dateMonth(today()));
   const selectedTransactions = transactions.filter((tx) => tx.date.startsWith(month))
@@ -2279,12 +2283,18 @@ function ReportsPage({ transactions, wallets, cards, cardTransactions, search, s
     return sum;
   }, { in: 0, out: 0, transfers: 0 });
   const cardSpent = selectedCardTransactions.reduce((sum, tx) => (isMachineCharge(tx) ? sum + tx.amountCents : sum), 0);
+  const daily = useMemo(() => dailyReport({
+    date: reportDay, transactions, cardTransactions, wallets, cards, debts, debtPayments, sales, drawerCents,
+  }), [reportDay, transactions, cardTransactions, wallets, cards, debts, debtPayments, sales, drawerCents]);
   const yearly = useMemo(() => yearlyReport({
     year, wallets, cards, transactions, cardTransactions, currentYear: today().slice(0, 4),
   }), [year, wallets, cards, transactions, cardTransactions]);
   return <div className="stack-lg report-print-area">
-    <div className="section-heading no-print"><div><span className="section-kicker">ملخصات واضحة</span><h2>التقارير</h2></div><div className="button-row"><div className="segmented" role="tablist" aria-label="نوع التقرير"><button type="button" role="tab" aria-selected={reportMode === 'monthly'} className={reportMode === 'monthly' ? 'segmented-active' : ''} onClick={() => setReportMode('monthly')}>تقرير شهري</button><button type="button" role="tab" aria-selected={reportMode === 'yearly'} className={reportMode === 'yearly' ? 'segmented-active' : ''} onClick={() => setReportMode('yearly')}>تقرير سنوي</button></div><button className="button button-outline" onClick={() => (reportMode === 'monthly' ? onExcel(selectedTransactions, selectedCardTransactions) : onYearlyExcel(yearly))}><FileSpreadsheet size={17} /> تصدير Excel</button><button className="button button-primary" onClick={() => window.print()}><Download size={17} /> حفظ PDF / طباعة</button></div></div>
-    {reportMode === 'monthly' ? <>
+    <div className="section-heading no-print"><div><span className="section-kicker">ملخصات واضحة</span><h2>التقارير</h2></div><div className="button-row"><div className="segmented report-modes" role="tablist" aria-label="نوع التقرير"><button type="button" role="tab" aria-selected={reportMode === 'daily'} className={reportMode === 'daily' ? 'segmented-active' : ''} onClick={() => setReportMode('daily')}>تقرير يومي</button><button type="button" role="tab" aria-selected={reportMode === 'monthly'} className={reportMode === 'monthly' ? 'segmented-active' : ''} onClick={() => setReportMode('monthly')}>تقرير شهري</button><button type="button" role="tab" aria-selected={reportMode === 'yearly'} className={reportMode === 'yearly' ? 'segmented-active' : ''} onClick={() => setReportMode('yearly')}>تقرير سنوي</button></div><button className="button button-outline" onClick={() => { if (reportMode === 'monthly') onExcel(selectedTransactions, selectedCardTransactions); else if (reportMode === 'yearly') onYearlyExcel(yearly); }}><FileSpreadsheet size={17} /> تصدير Excel</button><button className="button button-primary" onClick={() => window.print()}><Download size={17} /> حفظ PDF / طباعة</button></div></div>
+    {reportMode === 'daily' ? <>
+      <div className="report-filters no-print"><label>اليوم<input type="date" value={reportDay} onChange={(event) => setReportDay(event.target.value)} /></label><span className="muted-text">التقرير بيطبع كل حاجة في اليوم ده؛ زرار «حفظ PDF» بينزل الملف بفهرس في الأول.</span></div>
+      <DailyReportView report={daily} />
+    </> : reportMode === 'monthly' ? <>
     <div className="report-heading"><h1>تقرير مصروفي</h1><p>تقرير شهر {month} · تم إنشاؤه {today()}</p></div>
     <div className="report-filters no-print"><label>الشهر<input type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></label><label className="search-field"><Search size={17} /><input placeholder="بحث بالاسم أو الملاحظة" value={search} onChange={(event) => setSearch(event.target.value)} /></label><label className="select-field"><Filter size={16} /><select value={walletFilter} onChange={(event) => setWalletFilter(event.target.value)}><option value="">كل المحافظ</option>{wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}</select></label><label>يوم محدد<input type="date" value={dateFilter} onChange={(event) => setDateFilter(event.target.value)} /></label></div>
     <div className="summary-grid report-summary"><SummaryCard title="إجمالي الداخل الخارجي" value={formatMoney(summary.in)} icon={ArrowDownLeft} tone="green" caption="لا يشمل التحويلات الداخلية" /><SummaryCard title="إجمالي الخارج الخارجي" value={formatMoney(summary.out)} icon={ArrowUpRight} tone="red" caption="لا يشمل التحويلات الداخلية" /><SummaryCard title="تحويلات داخلية" value={formatMoney(summary.transfers)} icon={ArrowLeftRight} tone="teal" caption="مستبعدة من إجمالي التدفق" /><SummaryCard title="سحوبات الكروت" value={formatMoney(cardSpent)} icon={Banknote} tone="purple" caption={`${cards.length} كارت`} /></div>
@@ -2293,6 +2303,66 @@ function ReportsPage({ transactions, wallets, cards, cardTransactions, search, s
     <div className="section-heading"><div><h2>سحوبات الكروت</h2></div></div>
     {selectedCardTransactions.length ? <div className="transaction-list">{selectedCardTransactions.map((tx) => <article className="transaction-row" key={tx.id}><div className={`transaction-type-icon ${isMachineFeed(tx) ? 'type-in' : 'type-out'}`}>{isMachineFeed(tx) ? <RefreshCw size={18} /> : <ArrowUpRight size={18} />}</div><div className="transaction-main"><strong>{cards.find((card) => card.id === tx.cardId)?.name || 'كارت مؤرشف'}</strong><span>{isMachineFeed(tx) ? 'تغذية مكنة' : 'شحن مكنة'}{tx.note ? ` • ${tx.note}` : ''}</span></div><div className="transaction-meta"><strong className={isMachineFeed(tx) ? 'positive' : 'negative'}>{isMachineFeed(tx) ? '+' : '−'}{formatMoney(tx.amountCents)}</strong><small>{tx.date} · {tx.time}</small></div></article>)}</div> : <p className="muted-text">لا توجد حركات مكنة مطابقة للفلاتر.</p>}
     </> : <YearlyReport report={yearly} year={year} onYearChange={setYear} />}
+  </div>;
+}
+
+function DailyReportView({ report }) {
+  const money = (cents) => formatMoney(cents);
+  const summaryRows = [
+    ['دخل المحافظ', report.totals.incomingCents],
+    ['خرج من المحافظ', report.totals.outgoingCents],
+    ['اتسلّم للعملاء', report.totals.deliveredCents],
+    ['لسه ما استلموش', report.totals.pendingCents],
+    ['المكسب من التسليم', report.totals.deliveryProfitCents],
+    ['المكسب من فوري', report.totals.machineProfitCents],
+    ['المكسب من التحويلات', report.totals.sendProfitCents],
+    ['المبيعات', report.totals.salesCents],
+    ['سداد شكك', report.totals.paymentsCents],
+  ];
+  return <div className="daily-report">
+    <div className="report-heading">
+      <h1>تقرير يوم {report.date}</h1>
+      <p>كل عمليات اليوم بالتفصيل · {arabicDigits(report.totals.operationCount)} حركة · اتنشأ {today()}</p>
+    </div>
+
+    <section className="report-index">
+      <h2>فهرس التقرير</h2>
+      <p className="muted-text">العنوان وكل اللي تحته في الملف.</p>
+      <ol>
+        <li><span>ملخص اليوم</span><small>{`مكسب اليوم ${money(report.totals.profitCents)}${report.totals.drawerCents == null ? '' : ` · الدرج المفروض ${money(report.totals.drawerCents)}`}`}</small></li>
+        {report.index.map((entry) => <li key={entry.id}><span>{entry.title}</span><small>{`${entry.note} · ${indexLine(entry, formatMoney)}`}</small></li>)}
+      </ol>
+    </section>
+
+    <section className="report-section">
+      <h2>ملخص اليوم</h2>
+      <div className="summary-grid report-summary">
+        <SummaryCard title="المكسب" value={money(report.totals.profitCents)} icon={BadgeDollarSign} tone="teal" caption="التسليم + فوري + تحويلات" />
+        <SummaryCard title="اتسلّم للعملاء" value={money(report.totals.deliveredCents)} icon={HandCoins} tone="green" caption={`${arabicDigits(report.totals.deliveredCount)} تسليم · كاش خرج من الدرج`} />
+        <SummaryCard title="لسه ما استلموش" value={money(report.totals.pendingCents)} icon={CircleAlert} tone="amber" caption={`${arabicDigits(report.totals.pendingCount)} تحويل · حالة حالية`} />
+        <SummaryCard title="الدرج المفروض" value={report.totals.drawerCents == null ? '—' : money(report.totals.drawerCents)} icon={Coins} tone="purple" caption="آخر اليوم" />
+      </div>
+      <table className="report-table report-summary-table">
+        <thead><tr><th>البيان</th><th className="report-amount">المبلغ</th></tr></thead>
+        <tbody>{summaryRows.map(([label, cents]) => <tr key={label}><td>{label}</td><td className="report-amount">{money(cents)}</td></tr>)}</tbody>
+      </table>
+    </section>
+
+    {report.sections.map((section) => <section className="report-section" key={section.id}>
+      <h2>{section.title}</h2>
+      <p className="muted-text">{section.note} · {indexLine(section, formatMoney)}</p>
+      {section.rows.length ? <table className="report-table">
+        <thead><tr>{REPORT_COLUMNS.map((column) => <th key={column}>{column}</th>)}</tr></thead>
+        <tbody>{section.rows.map((row, index) => <tr key={`${section.id}-${index}`}>
+          <td>{row.name}</td>
+          <td>{row.detail}</td>
+          <td>{row.wallet}</td>
+          <td className="report-amount">{money(row.amountCents)}</td>
+          <td>{row.time}</td>
+        </tr>)}</tbody>
+        <tfoot><tr><th colSpan={3}>إجمالي {section.title}</th><th className="report-amount">{money(section.totalCents)}</th><th>{arabicDigits(section.count)} حركة</th></tr></tfoot>
+      </table> : <p className="muted-text">—</p>}
+    </section>)}
   </div>;
 }
 

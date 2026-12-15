@@ -579,3 +579,67 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
 @media (max-width: 720px) { .wallet-hero { flex-direction: column; align-items: stretch; } .wallet-hero-balance { text-align: right; } }
 .wallet-link { padding: 0; border: 0; background: transparent; color: #0f766e; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .dark .wallet-link { color: #79d4c6; }
+
+/* التقرير اليومي — شاشة وطبع PDF */
+.report-index { padding: 14px 16px; border: 1px solid #e8edef; border-radius: 14px; background: #fbfdfd; }
+.report-index h2 { margin: 0 0 3px; font-size: 15px; }
+.report-index ol { margin: 8px 0 0; padding: 0 18px 0 0; display: grid; gap: 5px; }
+.report-index li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; }
+.report-index li span { font-weight: 700; }
+.report-index li small { color: #7d8a90; font-size: 10px; text-align: left; }
+.report-section h2 { margin: 0; font-size: 15px; }
+.report-section > .muted-text { margin: 3px 0 8px; }
+.report-table { width: 100%; border-collapse: collapse; overflow: hidden; border: 1px solid #e8edef; border-radius: 12px; background: #fff; font-size: 12px; }
+.report-table th, .report-table td { padding: 8px 10px; border-bottom: 1px solid #f0f2f3; text-align: right; vertical-align: top; }
+.report-table thead th { background: #f5f8f8; color: #6b777d; font-size: 10px; font-weight: 700; }
+.report-table tfoot th { background: #fbfdfd; font-size: 11px; border-top: 1px solid #e8edef; border-bottom: 0; }
+.report-table .report-amount { white-space: nowrap; font-weight: 700; }
+.report-summary-list { margin-top: 8px; }
+.dark .report-index { background: #192427; border-color: #2b393d; }
+.dark .report-index h2 { color: #e2eaeb; }
+.dark .report-table { background: #192427; border-color: #2b393d; }
+.dark .report-table th, .dark .report-table td { border-color: #2c393d; color: #dbe5e6; }
+.dark .report-table thead th, .dark .report-table tfoot th { background: #202d30; color: #a9b5b8; }
+@media (max-width: 760px) {
+  .report-table { font-size: 11px; }
+  .report-table th, .report-table td { padding: 7px 6px; }
+  .report-index li { flex-direction: column; align-items: flex-start; gap: 1px; }
+}
+@media print {
+  .daily-report { display: block; }
+  .report-index { break-after: page; border: 1px solid #ddd; background: #fff; }
+  .report-index h2 { font-size: 16px; }
+  .report-index li { font-size: 11px; }
+  .report-section { break-inside: auto; margin-top: 14px; }
+  .report-section h2 { break-after: avoid; page-break-after: avoid; }
+  .report-section > .muted-text { break-after: avoid; page-break-after: avoid; }
+  .report-table { border: 1px solid #ccc; font-size: 10px; }
+  .report-table thead { display: table-header-group; }
+  .report-table tr { break-inside: avoid; page-break-inside: avoid; }
+  .report-table th, .report-table td { border-color: #ddd; padding: 5px 6px; }
+  .report-table thead th, .report-table tfoot th { background: #f2f2f2 !important; color: #222 !important; }
+  .report-summary-list .list-row { padding: 5px 8px; }
+  .daily-report .summary-card > strong { font-size: 11px; }
+}
+.report-summary-table { margin-top: 10px; }
+.report-summary-table th, .report-summary-table td { padding: 6px 10px; }
+@media print { .report-summary-table { margin-top: 8px; } }
+
+/* منع الجدول إنه يوسّع الصفحة على الموبايل */
+.daily-report { min-width: 0; }
+.daily-report > * { min-width: 0; }
+.report-index { min-width: 0; }
+.report-section { min-width: 0; overflow-x: auto; }
+.report-table { min-width: 480px; }
+.report-table td, .report-table th { word-break: break-word; }
+@media print {
+  .report-section { overflow: visible; }
+  .report-table { min-width: 0; table-layout: fixed; }
+  .report-table th:nth-child(1), .report-table td:nth-child(1) { width: 22%; }
+  .report-table th:nth-child(2), .report-table td:nth-child(2) { width: 38%; }
+  .report-table th:nth-child(3), .report-table td:nth-child(3) { width: 20%; }
+  .report-table th:nth-child(4), .report-table td:nth-child(4) { width: 12%; }
+  .report-table th:nth-child(5), .report-table td:nth-child(5) { width: 8%; }
+  .report-summary-table th:nth-child(1), .report-summary-table td:nth-child(1) { width: 70%; }
+  .report-summary-table th:nth-child(2), .report-summary-table td:nth-child(2) { width: 30%; }
+}
