@@ -413,3 +413,48 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
   .deliver-row { flex-wrap: wrap; }
   .deliver-row > .button { margin: 0 12px 10px auto; }
 }
+
+/* الرئيسية المنظمة: أزرار صغيرة، فلتر فترة، كارت مكسب، كروت صغيرة ٢ في الصف. */
+.home-head { display: flex; justify-content: flex-end; }
+.home-actions-compact .home-action { padding: 13px 12px; gap: 6px; }
+.home-actions-compact .home-action strong { font-size: 13px; }
+.home-actions-compact .home-action small { display: none; }
+.home-actions-compact .home-action-icon { width: 32px; height: 32px; }
+.period-filter { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; padding: 3px; border: 1px solid #e4e9eb; border-radius: 12px; background: #fff; }
+.period-filter button { padding: 7px 6px; border: 0; border-radius: 9px; background: transparent; color: #6b777d; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+.period-filter button.segmented-active { background: #0f766e; color: #fff; }
+.profit-card { display: grid; gap: 4px; padding: 16px 18px; border-radius: 15px; background: #0f766e; color: #fff; }
+.profit-card > span { font-size: 11px; opacity: .85; }
+.profit-card > strong { font-size: 26px; line-height: 1.2; }
+.profit-split { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 2px; font-size: 10px; opacity: .9; }
+.profit-split b { font-weight: 700; }
+.home-section-title { margin: 4px 0 -4px; color: #6b777d; font-size: 11px; font-weight: 700; }
+.mini-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.mini-card { display: grid; gap: 5px; padding: 12px; border: 1px solid #e8edef; border-radius: 13px; background: #fff; color: inherit; font: inherit; text-align: right; cursor: pointer; }
+.mini-card span { color: #899499; font-size: 10px; }
+.mini-card strong { font-size: 13px; color: #1f3d3a; overflow-wrap: anywhere; }
+.mini-card:hover { border-color: #92c8c0; }
+.mini-card-static { cursor: default; }
+.row-totals { display: grid; gap: 2px; justify-items: end; }
+.row-totals small { color: #899499; font-size: 9px; }
+.dark .period-filter { background: #192427; border-color: #2b393d; }
+.dark .period-filter button { color: #9fb0b5; }
+.dark .period-filter button.segmented-active { background: #79d4c6; color: #10211f; }
+.dark .mini-card { background: #192427; border-color: #2b393d; }
+.dark .mini-card strong { color: #dbe7e6; }
+@media (max-width: 720px) {
+  .mini-grid { grid-template-columns: repeat(2, 1fr); }
+  .profit-card > strong { font-size: 22px; }
+}
+
+/* أزرار الرئيسية: صغيرة وثلاثة في صف حتى على الموبايل. */
+.home-actions-compact { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.home-actions-compact .home-action { align-items: center; justify-content: center; text-align: center; padding: 12px 8px; gap: 6px; border-radius: 13px; min-height: 0; }
+.home-actions-compact .home-action-icon { width: 30px; height: 30px; margin-bottom: 2px; border-radius: 10px; }
+.home-actions-compact .home-action-primary strong { font-size: 13px; }
+@media (max-width: 900px) { .home-actions-compact { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 760px) { .home-actions-compact .home-action { padding: 10px 6px; } .home-actions-compact .home-action strong { font-size: 11px; } }
+
+/* الحركة أربع كروت في صف على الكمبيوتر واتنين على الموبايل. */
+.mini-grid-four { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 900px) { .mini-grid-four { grid-template-columns: repeat(2, 1fr); } }
