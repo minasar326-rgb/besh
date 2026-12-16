@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, Archive, ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, BadgeDollarSign,
   Banknote, Boxes, CalendarDays, Check, CircleAlert, ClipboardList, Coins, Download,
@@ -9,6 +9,7 @@ import { getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedir
 import { auth, firebaseConfigured, googleProvider, persistenceReady } from './firebase';
 import { buildTransactionsXlsx, buildYearlyReportXlsx } from './lib/excelExport';
 import { filterAndSortWallets } from './lib/walletList';
+import { BACK_EVENT, createBackStack, hasUnsavedInput, navViewSignature } from './lib/backStack';
 import {
   calculateCardDay, calculateWalletDay, formatMoney, getCardBalanceBeforeDate,
   getWalletBalanceBeforeDate, parseMoneyToCents, signedWalletDelta, summarizeExternalFlows,
@@ -144,6 +145,24 @@ const NAV_ITEMS = [
 const MOBILE_NAV_ITEMS = NAV_ITEMS.slice(0, 3);
 const PAGE_TITLES = { wallet: 'تفاصيل المحفظة', deliver: 'تسليم', settings: 'الإعدادات', homeDetail: 'التفاصيل', suppliers: 'المورد' };
 
+/**
+ * طبقة فوق الشاشة (نافذة أو فورم) بتقفل نفسها لما ييجي حدث الرجوع،
+ * قبل ما المكدس يرجّع الصفحة اللي قبلها.
+ */
+function useCloseOnBack(active, onClose) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!active) return undefined;
+    const handler = (event) => {
+      event.preventDefault();
+      closeRef.current();
+    };
+    window.addEventListener(BACK_EVENT, handler);
+    return () => window.removeEventListener(BACK_EVENT, handler);
+  }, [active]);
+}
+
 function App() {
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(!firebaseConfigured);
@@ -274,6 +293,71 @@ function App() {
     document.documentElement.classList.toggle('dark', darkMode);
     localStorage.setItem('masareef-dark', String(darkMode));
   }, [darkMode]);
+
+  // ===== الرجوع الداخلي =====
+  const navView = useMemo(() => ({ page, walletDetailId, homeDetail, deliverTargetId, modal, menuOpen, showInstallHelp }),
+    [page, walletDetailId, homeDetail, deliverTargetId, modal, menuOpen, showInstallHelp]);
+  const navSignature = navViewSignature(navView);
+  const navViewRef = useRef(navView);
+  const navSignatureRef = useRef(navSignature);
+  const navRestoreRef = useRef(null);
+  const navArmedRef = useRef(false);
+  const goBack = useCallback(() => { window.history.back(); }, []);
+
+  const applyView = useCallback((view) => {
+    setPage(view.page);
+    setWalletDetailId(view.walletDetailId);
+    setHomeDetail(view.homeDetail);
+    setDeliverTargetId(view.deliverTargetId);
+    setModal(view.modal);
+    setMenuOpen(false);
+    setShowInstallHelp(view.showInstallHelp);
+  }, []);
+
+  const backStackRef = useRef(null);
+  if (!backStackRef.current) {
+    backStackRef.current = createBackStack({
+      history: window.history,
+      hasUnsavedInput: () => hasUnsavedInput(document),
+      confirmLeave: () => window.confirm('فيه بيانات لسه ما اتحفظتش. تحب تسيبها وترجع؟'),
+      dispatchBack: () => {
+        const backEvent = new CustomEvent(BACK_EVENT, { cancelable: true });
+        window.dispatchEvent(backEvent);
+        return backEvent.defaultPrevented;
+      },
+      onRestore: (view) => {
+        navRestoreRef.current = navViewSignature(view);
+        applyView(view);
+      },
+      onRoot: () => setNotice('دوس رجوع تاني للخروج من التطبيق'),
+    });
+  }
+
+  // مدخل احتياطي في تاريخ المتصفح، عشان أول رجوع على الرئيسية ميلاقيش نفسه بيقفل التطبيق
+  useEffect(() => {
+    if (!user || navArmedRef.current) return;
+    navArmedRef.current = true;
+    window.history.pushState({ masareefNav: 'root' }, '');
+  }, [user]);
+
+  // كل انتقال جوه التطبيق: بنحفظ الشاشة اللي كنا فيها ونضيف خطوة في التاريخ
+  useEffect(() => {
+    const previousView = navViewRef.current;
+    const previousSignature = navSignatureRef.current;
+    navViewRef.current = navView;
+    navSignatureRef.current = navSignature;
+    if (navSignature === previousSignature) return;
+    if (navRestoreRef.current === navSignature) { navRestoreRef.current = null; return; }
+    if (!navArmedRef.current) return;
+    backStackRef.current.record(previousView);
+  }, [navView, navSignature]);
+
+  // الرجوع: الطبقات الأول، وبعدين خطوة لورا، وعلى الرئيسية رسالة قصيرة
+  useEffect(() => {
+    const handleBack = () => { backStackRef.current.handlePop(); };
+    window.addEventListener('popstate', handleBack);
+    return () => window.removeEventListener('popstate', handleBack);
+  }, []);
 
   useEffect(() => {
     if (!firebaseConfigured) return undefined;
@@ -1247,7 +1331,7 @@ function App() {
     switch (page) {
       case 'deliver': return <DeliverPage
         wallets={activeWallets} transactions={activeTransactions} selectedDate={selectedDate} busy={busy}
-        onBack={() => setPage('home')}
+        onBack={goBack}
         onDeliver={deliverNow}
         onUndoDelivery={undoDelivery}
         onSkipDelivery={skipDelivery}
@@ -1263,7 +1347,7 @@ function App() {
           return <WalletDetailPage
             wallet={wallet} transactions={activeTransactions} selectedDate={selectedDate}
             balance={balanceForWallet(wallet)} day={walletDay(wallet)}
-            onBack={() => setPage('wallets')}
+            onBack={goBack}
             onDeliver={(transaction) => { setDeliverTargetId(transaction.id); setPage('deliver'); }}
             onUndoDelivery={undoDelivery}
           />;
@@ -1326,7 +1410,7 @@ function App() {
         return <div className="stack-lg">
           <div className="section-heading">
             <div><span className="section-kicker">قسم مستقل</span><h2>{debtsTab ? 'الشكك' : 'المبيعات'}</h2></div>
-            <button type="button" className="button button-outline" onClick={() => setPage('home')}><ArrowRight size={16} /> رجوع</button>
+            <button type="button" className="button button-outline" onClick={goBack}><ArrowRight size={16} /> رجوع</button>
           </div>
           <div className="segmented period-filter period-filter-two" role="tablist" aria-label="المبيعات والشكك">
             <button type="button" role="tab" aria-selected={!debtsTab} className={!debtsTab ? 'segmented-active' : ''} onClick={() => { setSalesTab('sales'); setDebtCustomer(''); }}>المبيعات</button>
@@ -1382,7 +1466,7 @@ function App() {
       />;
       case 'homeDetail': return <HomeDetailPage
         kind={homeDetail} summary={homeStats} profitEvents={homeProfitEvents} cash={homeCash}
-        onBack={() => setPage('home')}
+        onBack={goBack}
       />;
       default: return <HomePage
         selectedDate={selectedDate} setSelectedDate={setSelectedDate}
@@ -1534,6 +1618,7 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
   useEffect(() => {
     if (openSignal) { setOpen(true); setError(''); }
   }, [openSignal]);
+  useCloseOnBack(open, () => { setOpen(false); setError(''); });
 
   const safeCents = (value) => {
     try { return parseMoneyToCents(value); } catch { return null; }
@@ -1607,7 +1692,7 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
       </button>
     </div>
 
-    {open && <div className="mini-card mini-card-static stack-md">
+    {open && <div className="mini-card mini-card-static stack-md" data-unsaved-guard="">
       <div className="button-row">
         <button className={`button ${mode === 'all' ? 'button-primary' : 'button-quiet'}`} onClick={() => setMode('all')}>من كل المحافظ</button>
         <button className={`button ${mode === 'one' ? 'button-primary' : 'button-quiet'}`} onClick={() => setMode('one')}>من محفظة واحدة</button>
@@ -1803,6 +1888,7 @@ function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeli
     });
   };
   const closeDialog = () => setDialog(null);
+  useCloseOnBack(Boolean(dialog), closeDialog);
   const update = (patch) => setDialog((current) => ({ ...current, ...patch, error: '' }));
   const amountCents = dialog ? inputToCents(dialog.amount) : 0;
   const profitCents = dialog ? (inputToCents(dialog.profit) ?? 0) : 0;
@@ -1863,7 +1949,7 @@ function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeli
         <div className="deliver-dialog-body">
           <label className="field"><span>اسم اللي هيستلم</span><input value={dialog.name} onChange={(event) => update({ name: event.target.value })} placeholder="اسم العميل" /></label>
           <label className="field"><span>المبلغ (جنيه)</span><input inputMode="decimal" value={arabicDigits(dialog.amount)} onChange={(event) => update({ amount: arabicDigits(event.target.value) })} /></label>
-          <label className="field"><span>مكسبي (جنيه)</span><input autoFocus inputMode="decimal" value={arabicDigits(dialog.profit)} onChange={(event) => update({ profit: arabicDigits(event.target.value) })} placeholder="٠.٠٠" /></label>
+          <label className="field" data-unsaved-guard=""><span>مكسبي (جنيه)</span><input autoFocus inputMode="decimal" value={arabicDigits(dialog.profit)} onChange={(event) => update({ profit: arabicDigits(event.target.value) })} placeholder="٠.٠٠" /></label>
           <div className="deliver-net"><span>هتديله</span><strong>{formatMoney(handedCents)}</strong></div>
           {dialog.error && <p className="error-text">{dialog.error}</p>}
         </div>
@@ -3054,7 +3140,7 @@ function Modal({ modal, wallets, cards, transactions = [], busy, onClose, onSave
     }
   };
   return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-    <form className="modal-card" onSubmit={submit} onKeyDown={(event) => {
+    <form className="modal-card" data-unsaved-guard="" onSubmit={submit} onKeyDown={(event) => {
       if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type !== 'color') {
         event.preventDefault();
         event.currentTarget.requestSubmit();
