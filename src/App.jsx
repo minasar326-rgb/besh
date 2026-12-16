@@ -38,7 +38,7 @@ import {
   SALE_ACCOUNT_ID, SALE_PAYMENT, SALE_PAYMENT_LABELS, isCreditSale, saleRecords, salesSummary,
 } from './lib/sales';
 import { cashFlow, walletCashPositions } from './lib/cashFlow';
-import { buildSupplyTransactions, receivedFields, supplyOperations, supplierSummary } from './lib/suppliers';
+import { SUPPLY_STATUS, SUPPLY_STATUS_LABELS, addSupplyReceipt, buildSupplyTransactions, supplyOperations, supplierSummary } from './lib/suppliers';
 import { movementLabel, walletDetail } from './lib/walletDetail';
 import { REPORT_COLUMNS, dailyReport, indexLine } from './lib/dailyReport';
 import { AR_MONTHS, yearlyReport } from './lib/yearlyReport';
@@ -178,6 +178,8 @@ function App() {
   const [darkMode, setDarkMode] = useState(localStorage.getItem('masareef-dark') === 'true');
   const [menuOpen, setMenuOpen] = useState(false);
   const [homePeriod, setHomePeriod] = useState(PERIOD.day);
+  // كل زيادة هنا بتفتح فورم التوريد لما نروح لصفحة المورد (كارت التوريد من الرئيسية)
+  const [supplyFormSignal, setSupplyFormSignal] = useState(0);
   const [homeDetail, setHomeDetail] = useState('in');
   const [salesPeriod, setSalesPeriod] = useState(PERIOD.day);
   const [salesFrom, setSalesFrom] = useState('');
@@ -518,15 +520,24 @@ function App() {
     setNotice(`تم تسجيل توريد ${formatMoney(payload.amountCents)} لـ${payload.supplierName} — في انتظار الكاش.`);
   });
 
-  const markSupplyReceived = (operation) => withBusy(async () => {
-    const fields = receivedFields({ date: today(), time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
+  // استلام كاش على عملية توريد: كامل أو جزئي. الدرج بيزيد بالمبلغ اللي وصل بس،
+  // في يوم وصوله، والباقي بيفضل مستحق على المورد.
+  const receiveSupply = (operation, amountCents) => withBusy(async () => {
+    const result = addSupplyReceipt({
+      operation,
+      amountCents,
+      date: today(),
+      time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
+    });
     for (const rowId of operation.rowIds) {
       const previous = activeTransactions.find((transaction) => transaction.id === rowId);
       if (!previous) continue;
       // eslint-disable-next-line no-await-in-loop
-      await save('transactions', rowId, fields, previous);
+      await save('transactions', rowId, result.fields, previous);
     }
-    setNotice(`تم تسجيل وصول كاش ${formatMoney(operation.amountCents)} من ${operation.supplierName} إلى الدرج.`);
+    setNotice(result.remainingCents === 0
+      ? `تم استلام ${formatMoney(amountCents)} من ${operation.supplierName} — العملية اتقفلت.`
+      : `تم استلام ${formatMoney(amountCents)} من ${operation.supplierName} — فاضل ${formatMoney(result.remainingCents)}.`);
   });
 
   const undoDelivery = (transaction) => {
@@ -1358,7 +1369,8 @@ function App() {
           selectedDate={selectedDate}
           busy={busy}
           onSupply={addSupply}
-          onReceive={markSupplyReceived}
+          onReceive={receiveSupply}
+          openSignal={supplyFormSignal}
         />;
       }
       case 'settings': return <SettingsPage
@@ -1387,6 +1399,7 @@ function App() {
         onOpenDrawer={() => { setWalletTab('closing'); setPage('wallets'); }}
         onOpenDetail={(kind) => { setHomeDetail(kind); setPage('homeDetail'); }}
         onOpenSales={() => { setSalesTab('sales'); setDebtCustomer(''); setPage('sales'); }}
+        onOpenSupply={() => { setSupplyFormSignal((value) => value + 1); setPage('suppliers'); }}
         onOpenWalletRow={(id) => openWallet(id)}
       />;
     }
@@ -1503,7 +1516,7 @@ function SyncBadge({ state }) {
   return <span className={`sync-badge sync-${state}`} title={state === 'offline' ? 'البيانات المعروضة من التخزين المحلي وقد تحتاج اتصالًا للمزامنة' : ''}><i />{text}</span>;
 }
 
-function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onSupply, onReceive }) {
+function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onSupply, onReceive, openSignal = 0 }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState('all');
   const [singleWalletId, setSingleWalletId] = useState('');
@@ -1514,6 +1527,13 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
   const [parts, setParts] = useState({});
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  // المبلغ اللي وصل، لكل عملية على حدة
+  const [receipts, setReceipts] = useState({});
+
+  // كارت «توريد» من الرئيسية بيفتح الفورم على طول
+  useEffect(() => {
+    if (openSignal) { setOpen(true); setError(''); }
+  }, [openSignal]);
 
   const safeCents = (value) => {
     try { return parseMoneyToCents(value); } catch { return null; }
@@ -1679,15 +1699,39 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
         {supplierOps.length > 0 && <details>
           <summary className="text-button">عمليات التوريد</summary>
           <div className="transaction-list">
-            {supplierOps.map((operation) => <article className="transaction-row" key={operation.supplyGroupId}>
-              <div className={`transaction-type-icon ${operation.status === 'received' ? 'type-in' : 'type-out'}`}><ArrowUpRight size={18} /></div>
-              <div className="transaction-main">
-                <strong>{operation.wallets.map((part) => walletName(part.walletId)).join(' + ')}</strong>
-                <span>{operation.note || 'توريد'} · {operation.status === 'received' ? 'الكاش وصل' : 'في انتظار الكاش'}</span>
-                {operation.status !== 'received' && <button type="button" className="text-button" disabled={busy} onClick={() => onReceive(operation)}>علّم إن الكاش وصل</button>}
-              </div>
-              <div className="transaction-meta"><strong className="negative">−{formatMoney(operation.amountCents)}</strong><small>{operation.date} · {operation.time}</small></div>
-            </article>)}
+            {supplierOps.map((operation) => {
+              const settled = operation.status === SUPPLY_STATUS.received;
+              const remainingCents = Math.max(0, operation.remainingCents || 0);
+              const typed = receipts[operation.supplyGroupId];
+              const amountText = typed === undefined ? (remainingCents > 0 ? (remainingCents / 100).toFixed(2) : '') : typed;
+              const receiveCents = safeCents(amountText) ?? 0;
+              const receiveInvalid = receiveCents <= 0 || receiveCents > remainingCents;
+              const stateLabel = SUPPLY_STATUS_LABELS[operation.status] || SUPPLY_STATUS_LABELS.waiting;
+              const iconClass = settled ? 'type-in' : operation.status === SUPPLY_STATUS.partial ? 'type-transfer' : 'type-out';
+              return <article className={`transaction-row supply-op supply-op-${operation.status}`} key={operation.supplyGroupId}>
+                <div className={`transaction-type-icon ${iconClass}`}><ArrowUpRight size={18} /></div>
+                <div className="transaction-main">
+                  <strong>{operation.wallets.map((part) => walletName(part.walletId)).join(' + ')}</strong>
+                  <span className={`supply-state supply-state-${operation.status}`}>{stateLabel}</span>
+                  <small className="muted-text">
+                    {operation.note ? `${operation.note} · ` : ''}
+                    {`وصل ${formatMoney(operation.receivedCents || 0)} من ${formatMoney(operation.amountCents)}`}
+                    {remainingCents > 0 ? ` · فاضل ${formatMoney(remainingCents)}` : ''}
+                  </small>
+                  {settled
+                    ? <span className="supply-settled"><Check size={14} /> تم الاستلام بالكامل</span>
+                    : <div className="supply-receive">
+                      <input inputMode="decimal" value={arabicDigits(amountText)} placeholder="المبلغ اللي وصل"
+                        onChange={(event) => setReceipts((current) => ({ ...current, [operation.supplyGroupId]: arabicDigits(event.target.value) }))} />
+                      <button type="button" className="button button-primary" disabled={busy || receiveInvalid}
+                        onClick={() => { onReceive(operation, receiveCents); setReceipts((current) => { const next = { ...current }; delete next[operation.supplyGroupId]; return next; }); }}>
+                        <Check size={14} /> تم الاستلام
+                      </button>
+                    </div>}
+                </div>
+                <div className="transaction-meta"><strong className="negative">−{formatMoney(operation.amountCents)}</strong><small>{operation.date} · {operation.time}</small></div>
+              </article>;
+            })}
           </div>
         </details>}
       </article>;
@@ -1878,7 +1922,7 @@ function HomePage({
   selectedDate, setSelectedDate, period, setPeriod, summary, profitEvents, series, backup,
   cash, walletPositions = [],
   onDeliver, onReceipt, onCharge, onOpenWallets, onOpenMachine, onOpenDrawer,
-  onOpenDetail, onOpenSettings, onOpenSales, onOpenWalletRow,
+  onOpenDetail, onOpenSettings, onOpenSales, onOpenWalletRow, onOpenSupply,
 }) {
   const money = (cents) => formatMoney(cents);
   const [pickedDays, setPickedDays] = useState([selectedDate]);
@@ -1922,6 +1966,11 @@ function HomePage({
     <button type="button" className="home-entry" onClick={onOpenSales}>
       <span className="home-entry-icon"><Coins size={18} /></span>
       <span className="home-entry-copy"><strong>المبيعات والشكك</strong><small>بيع جديد · سجل المبيعات · شكك العملاء</small></span>
+    </button>
+
+    <button type="button" className="home-entry" onClick={() => onOpenSupply?.()}>
+      <span className="home-entry-icon"><HandCoins size={18} /></span>
+      <span className="home-entry-copy"><strong>توريد</strong><small>توريد جديد للمورد · اللي في انتظار الكاش</small></span>
     </button>
 
     <section className="cash-card">
