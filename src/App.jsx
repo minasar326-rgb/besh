@@ -3,7 +3,7 @@ import {
   Activity, Archive, ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, BadgeDollarSign,
   Banknote, Boxes, CalendarDays, Check, CircleAlert, ClipboardList, Coins, Download,
   FileSpreadsheet, Filter, HandCoins, Home, LockKeyhole, LogOut, Menu, Moon, PiggyBank,
-  Plus, RefreshCw, Search, Send, Settings, ShieldCheck, Star, Sun, Trash2, Undo2, Wallet, X,
+  Plus, RefreshCw, Search, Send, Settings, ShieldCheck, Star, Sun, Trash2, TrendingUp, Undo2, Wallet, X,
 } from 'lucide-react';
 import { getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth';
 import { auth, firebaseConfigured, googleProvider, persistenceReady } from './firebase';
@@ -1934,6 +1934,49 @@ function WalletsSection({ tab, setTab, ...props }) {
   </div>;
 }
 
+const HERO_ART = {
+  dark: `${import.meta.env.BASE_URL}moneybag.png`,
+  light: `${import.meta.env.BASE_URL}wallet.png`,
+};
+
+// منطقة الرسم: إحداثيات أفقية 0..1000 ورأسية 0..100 عشان تتحول لنسبة مئوية على أي عرض
+const CHART_W = 1000;
+const CHART_H = 100;
+const CHART_PAD = 6;
+
+function buildChart(series) {
+  const values = series.map((day) => day.profitCents);
+  const count = values.length;
+  if (!count) return { line: '', area: '', points: [] };
+  const min = Math.min(0, ...values);
+  const max = Math.max(0, ...values);
+  const span = max - min || 1;
+  const points = values.map((value, index) => {
+    const bottom = CHART_PAD + ((value - min) / span) * (100 - 2 * CHART_PAD);
+    return {
+      x: ((index + 0.5) / count) * CHART_W,
+      y: CHART_H - bottom,
+      pctX: ((index + 0.5) / count) * 100,
+      pctY: bottom,
+    };
+  });
+  let line = `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`;
+  for (let index = 0; index < count - 1; index += 1) {
+    const p0 = points[index - 1] || points[index];
+    const p1 = points[index];
+    const p2 = points[index + 1];
+    const p3 = points[index + 2] || p2;
+    const c1x = p1.x + (p2.x - p0.x) / 6;
+    const c1y = p1.y + (p2.y - p0.y) / 6;
+    const c2x = p2.x - (p3.x - p1.x) / 6;
+    const c2y = p2.y - (p3.y - p1.y) / 6;
+    line += ` C ${c1x.toFixed(2)} ${c1y.toFixed(2)} ${c2x.toFixed(2)} ${c2y.toFixed(2)} ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
+  }
+  const base = CHART_H.toFixed(2);
+  const area = `${line} L ${points[count - 1].x.toFixed(2)} ${base} L ${points[0].x.toFixed(2)} ${base} Z`;
+  return { line, area, points };
+}
+
 function HomePage({
   selectedDate, setSelectedDate, period, setPeriod, summary, profitEvents, series, backup,
   cash, walletPositions = [],
@@ -1941,10 +1984,12 @@ function HomePage({
   onOpenDetail, onOpenSettings, onOpenSales, onOpenWalletRow, onOpenSupply,
 }) {
   const money = (cents) => formatMoney(cents);
+  const amount = (cents) => formatMoney(cents).replace(' ج.م', '');
   const [pickedDays, setPickedDays] = useState([selectedDate]);
   useEffect(() => { setPickedDays([selectedDate]); }, [selectedDate]);
   const totals = seriesTotals(series, pickedDays);
-  const peak = Math.max(1, ...series.map((day) => Math.abs(day.profitCents)));
+  const chart = useMemo(() => buildChart(series), [series]);
+  const allMoneyCents = summary.balances.walletsCents + summary.balances.machineCents + summary.balances.drawerCents;
   const toggleDay = (date) => setPickedDays((current) => {
     if (!current.includes(date)) return [...current, date].sort();
     if (current.length === 1) return current;
@@ -1989,78 +2034,104 @@ function HomePage({
       <span className="home-entry-copy"><strong>توريد</strong><small>توريد جديد للمورد · اللي في انتظار الكاش</small></span>
     </button>
 
-    <section className="cash-card">
-      <div className="cash-grid">
-        <div className="cash-cell"><span>كاش إن</span><strong className="positive">{money(cash.cashInCents)}</strong></div>
-        <div className="cash-cell"><span>كاش أوت</span><strong className="negative">{money(cash.cashOutCents)}</strong></div>
-        <div className="cash-cell"><span>المكسب</span><strong>{money(summary.profitCents)}</strong></div>
-        <div className="cash-cell"><span>الدرج المفروض</span><strong>{money(summary.balances.drawerCents)}</strong></div>
+    <div className="hd-lower">
+      <section className="hd-hero">
+        <div className="hd-hero-top">
+          <div>
+            <span className="hd-hero-lab">الفلوس كلها</span>
+            <div className="hd-hero-val">{amount(allMoneyCents)}<small>ج.م</small></div>
+          </div>
+          <div className="hd-hero-art">
+            <img className="hd-art-dark" src={HERO_ART.dark} alt="" />
+            <img className="hd-art-light" src={HERO_ART.light} alt="" />
+          </div>
+        </div>
+        <div className="hd-figs">
+          <button type="button" className="hd-fig" onClick={onOpenWallets}><span>المحافظ</span><strong>{amount(summary.balances.walletsCents)}</strong></button>
+          <button type="button" className="hd-fig" onClick={onOpenMachine}><span>فوري</span><strong>{amount(summary.balances.machineCents)}</strong></button>
+          <button type="button" className="hd-fig" onClick={onOpenDrawer}><span>الدرج</span><strong>{amount(summary.balances.drawerCents)}</strong></button>
+          <button type="button" className="hd-fig" onClick={() => onOpenDetail('pending')}><span>لسه ما استلموش</span><strong>{amount(summary.pendingCents)}</strong></button>
+        </div>
+      </section>
+
+      <div className="hd-cash-row">
+        <button type="button" className="hd-cash hd-cash-in" onClick={() => onOpenDetail('cashIn')}>
+          <span className="hd-cash-ic"><ArrowDownLeft size={16} /></span>
+          <span className="hd-cash-t"><span className="hd-cash-lab">كاش إن ({arabicDigits(cash.cashIn.length)})</span><strong>{amount(cash.cashInCents)}</strong></span>
+          <span className="hd-chev">‹</span>
+        </button>
+        <button type="button" className="hd-cash hd-cash-out" onClick={() => onOpenDetail('cashOut')}>
+          <span className="hd-cash-ic"><ArrowUpRight size={16} /></span>
+          <span className="hd-cash-t"><span className="hd-cash-lab">كاش أوت ({arabicDigits(cash.cashOut.length)})</span><strong>{amount(cash.cashOutCents)}</strong></span>
+          <span className="hd-chev">‹</span>
+        </button>
       </div>
-      {(cash.cashIn.length > 0 || cash.cashOut.length > 0) && <div className="cash-rows">
-        {[...cash.cashIn.slice(0, 2).map((row) => ({ ...row, direction: 'in' })), ...cash.cashOut.slice(0, 2).map((row) => ({ ...row, direction: 'out' }))].map((row) => <div className="cash-row" key={`${row.direction}-${row.id}`}>
-          <div><strong>{row.name}</strong><small>{row.direction === 'in' ? 'إدالك كاش وحوّلت من المحفظة' : 'حوّل لك وسلّمته كاش'} · {row.date}</small></div>
-          <strong className={row.direction === 'in' ? 'positive' : 'negative'}>{row.direction === 'in' ? '+' : '−'}{money(row.amountCents)}</strong>
+
+      {(cash.cashIn.length > 0 || cash.cashOut.length > 0) && <div className="hd-list">
+        {[...cash.cashIn.slice(0, 2).map((row) => ({ ...row, direction: 'in' })), ...cash.cashOut.slice(0, 2).map((row) => ({ ...row, direction: 'out' }))].map((row) => <div className="hd-row" key={`${row.direction}-${row.id}`}>
+          <div className="hd-row-t"><strong>{row.name}</strong><small>{row.direction === 'in' ? 'إدالك كاش وحوّلت من المحفظة' : 'حوّل لك وسلّمته كاش'} · {row.date}</small></div>
+          <span className={`hd-row-val ${row.direction === 'in' ? 'hd-pos' : 'hd-neg'}`}>{row.direction === 'in' ? '+' : '−'}{amount(row.amountCents)}</span>
         </div>)}
       </div>}
-      <div className="cash-links">
-        <button type="button" className="text-button" onClick={() => onOpenDetail('cashIn')}>كاش إن ({arabicDigits(cash.cashIn.length)})</button>
-        <button type="button" className="text-button" onClick={() => onOpenDetail('cashOut')}>كاش أوت ({arabicDigits(cash.cashOut.length)})</button>
-      </div>
-    </section>
 
-    {walletPositions.length > 0 && <>
-      <h3 className="home-section-title">المحافظ — اللي فيها واللي فاضل</h3>
-      <div className="simple-list wallet-cash-list">
-        {walletPositions.map((row) => <button type="button" className="list-row wallet-row-button" key={row.id} onClick={() => onOpenWalletRow(row.id)}>
-          <div><strong>{row.name}</strong><small>اتسلّم منها {arabicDigits(row.deliveredCount)} · {money(row.deliveredCents)}</small></div>
-          <div className="row-totals"><strong>{money(row.balanceCents)}</strong><small>فاضل بعد اللي لسه ما استلموش {money(row.leftCents)}</small></div>
-        </button>)}
-      </div>
-    </>}
+      {walletPositions.length > 0 && <>
+        <div className="hd-sec"><span className="hd-sec-ic"><ShieldCheck size={14} /></span><h3>المحافظ — اللي فيها واللي فاضل</h3></div>
+        <div className="hd-list">
+          {walletPositions.map((row) => <button type="button" className="hd-row" key={row.id} onClick={() => onOpenWalletRow(row.id)}>
+            <span className="hd-row-ic"><Wallet size={16} /></span>
+            <span className="hd-row-t"><strong>{row.name}</strong><small>اتسلّم منها {arabicDigits(row.deliveredCount)} · {amount(row.deliveredCents)}</small></span>
+            <span className="hd-row-end">
+              <strong className="hd-row-val">{amount(row.balanceCents)}</strong>
+              <small>فاضل بعد اللي لسه ما استلموش {amount(row.leftCents)}</small>
+            </span>
+          </button>)}
+        </div>
+      </>}
 
-    <section className="home-chart">
-      <div className="chart-head">
-        <h3>اليوم بيوم</h3>
-        <span>{arabicDigits(totals.days)} {totals.days === 1 ? 'يوم' : 'أيام'} · مكسب {money(totals.profitCents)}</span>
-      </div>
-      <div className="chart-bars" role="group" aria-label="آخر أسبوعين — دوس على أي يوم تجمعه مع غيره">
-        {series.map((day) => {
-          const active = pickedDays.includes(day.date);
-          const barPx = Math.max(4, Math.round((Math.abs(day.profitCents) / peak) * 84));
-          return <button key={day.date} type="button" aria-pressed={active} title={`${day.date} · ${money(day.profitCents)}`} className={`chart-bar ${active ? 'chart-bar-active' : ''} ${day.profitCents < 0 ? 'chart-bar-negative' : ''}`} onClick={() => toggleDay(day.date)}>
-            <span className="chart-bar-fill" style={{ height: `${barPx}px` }} />
-            <small>{arabicDigits(Number(day.date.slice(8)))}</small>
-          </button>;
-        })}
-      </div>
-      <div className="chart-totals">
-        <div><span>دخل</span><strong>{money(totals.incomingCents)}</strong></div>
-        <div><span>خرج</span><strong>{money(totals.outgoingCents)}</strong></div>
-        <div><span>اتسلّم</span><strong>{arabicDigits(totals.deliveredCount)} · {money(totals.deliveredCents)}</strong></div>
-        <div><span>مكسب فوري</span><strong>{money(totals.machineProfitCents)}</strong></div>
-      </div>
-    </section>
+      <div className="hd-sec"><span className="hd-sec-ic"><CalendarDays size={14} /></span><h3>اليوم بيوم</h3></div>
+      <section className="hd-chart">
+        <div className="hd-chart-head">
+          <div>
+            <div className="hd-cap">مكسب الأيام المختارة</div>
+            <div className="hd-chart-val">{amount(totals.profitCents)}<small>ج.م</small></div>
+          </div>
+          <span className="hd-pill">{arabicDigits(totals.days)} {totals.days === 1 ? 'يوم' : 'أيام'}</span>
+        </div>
+        <div className="hd-plot" role="group" aria-label="آخر أسبوعين — دوس على أي يوم تجمعه مع غيره">
+          <svg className="hd-svg" viewBox={`0 0 ${CHART_W} ${CHART_H}`} preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="hdFill" x1="0" y1="0" x2="0" y2="1">
+                <stop className="hd-stop-a" offset="0" />
+                <stop className="hd-stop-b" offset="1" />
+              </linearGradient>
+            </defs>
+            <g className="hd-grid"><line x1="0" y1="12" x2={CHART_W} y2="12" /><line x1="0" y1="50" x2={CHART_W} y2="50" /><line x1="0" y1="88" x2={CHART_W} y2="88" /></g>
+            {chart.area && <path className="hd-area" d={chart.area} />}
+            {chart.line && <path className="hd-line" d={chart.line} />}
+          </svg>
+          {series.map((day, index) => {
+            const point = chart.points[index];
+            if (!point) return null;
+            return <button key={day.date} type="button" className="hd-hit" aria-pressed={pickedDays.includes(day.date)} aria-label={`${day.date} · ${money(day.profitCents)}`} title={`${day.date} · ${money(day.profitCents)}`} style={{ '--x': `${point.pctX}%`, '--y': `${point.pctY}%` }} onClick={() => toggleDay(day.date)}><i /></button>;
+          })}
+        </div>
+        <div className="hd-axis">
+          {series.map((day) => <span key={day.date} className={pickedDays.includes(day.date) ? 'on' : ''}>{arabicDigits(Number(day.date.slice(8)))}</span>)}
+        </div>
+        <div className="hd-totals">
+          <button type="button" className="hd-tot" onClick={() => onOpenDetail('in')}><span>دخل</span><strong className="hd-pos">{amount(totals.incomingCents)}</strong></button>
+          <button type="button" className="hd-tot" onClick={() => onOpenDetail('out')}><span>خرج</span><strong className="hd-neg">{amount(totals.outgoingCents)}</strong></button>
+          <button type="button" className="hd-tot" onClick={() => onOpenDetail('delivered')}><span>اتسلّم</span><strong>{arabicDigits(totals.deliveredCount)} · {amount(totals.deliveredCents)}</strong></button>
+          <button type="button" className="hd-tot" onClick={() => onOpenDetail('pending')}><span>مكسب فوري</span><strong>{amount(totals.machineProfitCents)}</strong></button>
+        </div>
+      </section>
 
-    <h3 className="home-section-title">الفلوس</h3>
-    <div className="mini-grid">
-      <button type="button" className="mini-card" onClick={onOpenWallets}><span>المحافظ</span><strong>{money(summary.balances.walletsCents)}</strong></button>
-      <button type="button" className="mini-card" onClick={onOpenMachine}><span>فوري</span><strong>{money(summary.balances.machineCents)}</strong></button>
-      <button type="button" className="mini-card" onClick={onOpenDrawer}><span>الدرج</span><strong>{money(summary.balances.drawerCents)}</strong></button>
+      <div className="hd-sec"><span className="hd-sec-ic"><TrendingUp size={14} /></span><h3>آخر المكاسب</h3><span className="hd-sec-sp" /><button type="button" className="hd-link" onClick={() => onOpenDetail('profits')}>عرض الكل</button></div>
+      {profitEvents.length ? <div className="hd-list">{profitEvents.slice(0, 5).map((event) => <div className="hd-row" key={event.id}>
+        <div className="hd-row-t"><strong>{profitEventLabel(event, formatMoney)}</strong><small>{event.date}{event.time ? ` · ${event.time}` : ''}</small></div>
+        <span className="hd-row-val hd-pos">+{amount(event.profitCents)}</span>
+      </div>)}</div> : <p className="muted-text">مفيش مكاسب في الفترة دي.</p>}
     </div>
-
-    <h3 className="home-section-title">الحركة</h3>
-    <div className="mini-grid mini-grid-four">
-      <button type="button" className="mini-card" onClick={() => onOpenDetail('in')}><span>دخل</span><strong>{money(summary.incomingCents)}</strong></button>
-      <button type="button" className="mini-card" onClick={() => onOpenDetail('out')}><span>خرج</span><strong>{money(summary.outgoingCents)}</strong></button>
-      <button type="button" className="mini-card" onClick={() => onOpenDetail('delivered')}><span>اتسلّم</span><strong>{arabicDigits(summary.deliveredCount)} · {money(summary.deliveredCents)}</strong></button>
-      <button type="button" className="mini-card" onClick={() => onOpenDetail('pending')}><span>لسه ما استلموش</span><strong>{arabicDigits(summary.pendingCount)} · {money(summary.pendingCents)}</strong></button>
-    </div>
-
-    <div className="section-heading"><div><h3>آخر المكاسب</h3></div><button type="button" className="text-button" onClick={() => onOpenDetail('profits')}>عرض الكل</button></div>
-    {profitEvents.length ? <div className="simple-list">{profitEvents.slice(0, 5).map((event) => <div className="list-row" key={event.id}>
-      <div><strong>{profitEventLabel(event, formatMoney)}</strong><small>{event.date}{event.time ? ` · ${event.time}` : ''}</small></div>
-      <strong className="positive">+{money(event.profitCents)}</strong>
-    </div>)}</div> : <p className="muted-text">مفيش مكاسب في الفترة دي.</p>}
 
     {backup?.showReminder && <button type="button" className="home-alert" onClick={onOpenSettings}>
       <ShieldCheck size={16} />
