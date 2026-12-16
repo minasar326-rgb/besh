@@ -104,7 +104,7 @@ export function supplierSummary({ transactions = [], wallets = [] } = {}) {
       receivedCents: 0,
       outstandingCents: 0,
       groups: new Set(),
-      walletIds: new Set(),
+      walletIds: new Map(),
       lastDate: '',
       lastTime: '',
     };
@@ -112,7 +112,7 @@ export function supplierSummary({ transactions = [], wallets = [] } = {}) {
     if (row.status === SUPPLY_STATUS.received) current.receivedCents += row.amountCents;
     else current.outstandingCents += row.amountCents;
     current.groups.add(row.supplyGroupId);
-    if (row.walletId) current.walletIds.add(row.walletId);
+    if (row.walletId) current.walletIds.set(row.walletId, (current.walletIds.get(row.walletId) || 0) + row.amountCents);
     if (`${row.date}T${row.time}` > `${current.lastDate}T${current.lastTime}`) {
       current.lastDate = row.date;
       current.lastTime = row.time;
@@ -129,9 +129,11 @@ export function supplierSummary({ transactions = [], wallets = [] } = {}) {
       operations: group.groups.size,
       lastDate: group.lastDate,
       lastTime: group.lastTime,
-      wallets: Array.from(group.walletIds).map((id) => ({
+      wallets: Array.from(group.walletIds.entries()).map(([id, suppliedCents]) => ({
         id,
         name: walletById.get(id)?.name || 'محفظة غير نشطة',
+        // اللي اتورد من المورد ده على المحفظة دي (مجموع الحركات، مش رصيد منسوب)
+        suppliedCents,
         balanceCents: Number.isSafeInteger(walletById.get(id)?.balanceCents) ? walletById.get(id).balanceCents : 0,
       })),
     }))
