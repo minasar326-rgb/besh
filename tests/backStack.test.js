@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { BACK_EVENT, NAV_STACK_LIMIT, createBackStack, hasUnsavedInput, navViewSignature } from '../src/lib/backStack.js';
+
+const view = (page, extra = {}) => ({
+  page, walletDetailId: null, homeDetail: 'in', deliverTargetId: '', modal: null, menuOpen: false, showInstallHelp: false, ...extra,
+});
+
+function setup(overrides = {}) {
+  const pushes = [];
+  const history = { pushState: (state) => pushes.push(state) };
+  const restored = [];
+  const roots = [];
+  const stack = createBackStack({
+    history,
+    onRestore: (target) => restored.push(target.page),
+    onRoot: () => roots.push(true),
+    ...overrides,
+  });
+  return { stack, pushes, restored, roots };
+}
+
+describe('مكدس الرجوع', () => {
+  it('يرجّع الشاشة اللي قبلها وبيضيف خطوة في التاريخ', () => {
+    const { stack, pushes, restored } = setup();
+    stack.record(view('home'));
+    expect(pushes.length).toBe(1);
+    expect(stack.handlePop()).toBe('restored');
+    expect(restored).toEqual(['home']);
+    expect(stack.size()).toBe(0);
+  });
+
+  it('الطبقة المفتوحة (نافذة أو فورم) بتقفل الأول من غير ما تتغيّر الصفحة', () => {
+    let overlayOpen = true;
+    const { stack, pushes, restored } = setup({
+      dispatchBack: () => {
+        if (!overlayOpen) return false;
+        overlayOpen = false;
+        return true;
+      },
+    });
+    stack.record(view('home'));
+    expect(stack.handlePop()).toBe('overlay');
+    expect(restored).toEqual([]);
+    expect(pushes.length).toBe(2);
+    expect(stack.size()).toBe(1);
+    expect(stack.handlePop()).toBe('restored');
+    expect(restored).toEqual(['home']);
+  });
+
+  it('فورم فيه كتابة: لو رفض السؤال مفيش حاجة بتضيع', () => {
+    const { stack, pushes, restored } = setup({ hasUnsavedInput: () => true, confirmLeave: () => false });
+    stack.record(view('home'));
+    expect(stack.handlePop()).toBe('blocked');
+    expect(restored).toEqual([]);
+    expect(pushes.length).toBe(2);
+    expect(stack.size()).toBe(1);
+  });
+
+  it('فورم فيه كتابة: لو وافق يكمل رجوع عادي', () => {
+    const { stack, restored } = setup({ hasUnsavedInput: () => true, confirmLeave: () => true });
+    stack.record(view('home'));
+    expect(stack.handlePop()).toBe('restored');
+    expect(restored).toEqual(['home']);
+  });
+
+  it('على أول شاشة مفيش قفل للتطبيق ولا خطوة زيادة', () => {
+    const { stack, pushes, restored, roots } = setup();
+    expect(stack.handlePop()).toBe('root');
+    expect(restored).toEqual([]);
+    expect(roots.length).toBe(1);
+    expect(pushes.length).toBe(0);
+  });
+
+  it('المكدس محدود وما بيكبرش بلا نهاية', () => {
+    const { stack, restored } = setup();
+    for (let index = 0; index < NAV_STACK_LIMIT + 5; index += 1) stack.record(view(`screen-${index}`));
+    expect(stack.size()).toBe(NAV_STACK_LIMIT);
+    for (let index = 0; index < NAV_STACK_LIMIT; index += 1) stack.handlePop();
+    expect(restored.length).toBe(NAV_STACK_LIMIT);
+    expect(stack.handlePop()).toBe('root');
+  });
+
+  it('البصمة بتفرّق بين الصفحات والنوافذ وما بتتغيّرش بالفلاتر', () => {
+    const base = navViewSignature(view('home'));
+    expect(navViewSignature(view('wallets'))).not.toBe(base);
+    expect(navViewSignature(view('home', { modal: { type: 'wallet', record: null } }))).not.toBe(base);
+    expect(navViewSignature(view('home', { modal: { type: 'wallet', record: null } })))
+      .toBe(navViewSignature(view('home', { modal: { type: 'wallet', record: null } })));
+    expect(navViewSignature(view('home', { menuOpen: true }))).not.toBe(base);
+    expect(navViewSignature(view('home', { showInstallHelp: true }))).not.toBe(base);
+  });
+
+  it('بيقرا أي خانة كتابة فيها نص جوه الطبقة المحمية بس', () => {
+    const field = (value, extra = {}) => ({ value, disabled: false, readOnly: false, type: 'text', ...extra });
+    const doc = (fields) => ({ querySelectorAll: () => [{ querySelectorAll: () => fields }] });
+    expect(hasUnsavedInput(doc([field('')]))).toBe(false);
+    expect(hasUnsavedInput(doc([field('   ')]))).toBe(false);
+    expect(hasUnsavedInput(doc([field(''), field('١٢٣')]))).toBe(true);
+    expect(hasUnsavedInput(doc([field('12', { disabled: true })]))).toBe(false);
+    expect(hasUnsavedInput(doc([field('2026-12-16', { type: 'date', tagName: 'INPUT' })]))).toBe(false);
+    expect(hasUnsavedInput(doc([{ tagName: 'TEXTAREA', value: 'ملاحظة', disabled: false, readOnly: false }]))).toBe(true);
+    expect(hasUnsavedInput({ querySelectorAll: () => [] })).toBe(false);
+    expect(BACK_EVENT).toBe('masareef:back');
+  });
+});
