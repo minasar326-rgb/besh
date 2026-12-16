@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { calculateWalletDay } from '../src/lib/accounting.js';
 import { clientProfitCents } from '../src/lib/clientTransfers.js';
 import {
-  SUPPLY_STATUS, allocateSupply, buildSupplyTransactions, drawerSupplierReceipts,
+  SUPPLY_STATUS, addSupplyReceipt, allocateSupply, buildSupplyTransactions, drawerSupplierReceipts,
   isSupply, receivedFields, supplierIdOf, supplierSummary, supplyOperations, supplyRows,
 } from '../src/lib/suppliers.js';
 
@@ -51,15 +51,18 @@ describe('waiting to received', () => {
     supply({ id: 'b', walletId: 'w2', amountCents: 40000 }),
   ];
 
-  it('keeps the operation waiting until every row is marked received', () => {
+  it('starts waiting, and part of the cash makes it a partial receipt', () => {
     const ops = supplyOperations(rows);
     expect(ops).toHaveLength(1);
     expect(ops[0].status).toBe(SUPPLY_STATUS.waiting);
     expect(ops[0].amountCents).toBe(100000);
     expect(ops[0].rowIds.sort()).toEqual(['a', 'b']);
 
+    // جزء وصل على محفظة واحدة بس: العملية بقت استلام جزئي، مش مقفولة ولا مستنية كلها
     const half = supplyOperations([{ ...rows[0], supplyStatus: SUPPLY_STATUS.received, receivedDate: '2026-12-17' }, rows[1]]);
-    expect(half[0].status).toBe(SUPPLY_STATUS.waiting);
+    expect(half[0].status).toBe(SUPPLY_STATUS.partial);
+    expect(half[0].receivedCents).toBe(60000);
+    expect(half[0].remainingCents).toBe(40000);
   });
 
   it('puts the cash in the drawer only on the day it is received', () => {
@@ -123,6 +126,77 @@ describe('supplier summary', () => {
     ];
     expect(supplyRows(transactions).map((row) => row.id)).toEqual(['new', 'old']);
     expect(supplierSummary({ transactions, wallets })[0].sentCents).toBe(200000);
+  });
+});
+
+describe('partial receipts', () => {
+  const wallets = [
+    { id: 'w1', name: 'فودافون', balanceCents: 70000 },
+    { id: 'w2', name: 'اتصالات', balanceCents: 30000 },
+  ];
+  const base = [
+    supply({ id: 'a', walletId: 'w1', amountCents: 60000, supplyReceipts: [] }),
+    supply({ id: 'b', walletId: 'w2', amountCents: 40000, supplyReceipts: [] }),
+  ];
+  const apply = (rows, result) => rows.map((row) => ({ ...row, ...result.fields }));
+
+  it('records what actually arrived and keeps the rest outstanding', () => {
+    const op = supplyOperations(base)[0];
+    const first = addSupplyReceipt({ operation: op, amountCents: 40000, date: '2026-12-17', time: '12:00' });
+    expect(first.status).toBe(SUPPLY_STATUS.partial);
+    expect(first.receivedCents).toBe(40000);
+    expect(first.remainingCents).toBe(60000);
+
+    const rows = apply(base, first);
+    const op2 = supplyOperations(rows)[0];
+    expect(op2.status).toBe(SUPPLY_STATUS.partial);
+    expect(op2.receivedCents).toBe(40000);
+    expect(op2.remainingCents).toBe(60000);
+
+    const summary = supplierSummary({ transactions: rows, wallets })[0];
+    expect(summary.sentCents).toBe(100000);
+    expect(summary.receivedCents).toBe(40000);
+    expect(summary.outstandingCents).toBe(60000);
+    // المستحق على المورد = مجموع الباقي على العمليات المفتوحة
+    expect(supplyOperations(rows).reduce((sum, row) => sum + row.remainingCents, 0)).toBe(summary.outstandingCents);
+  });
+
+  it('refuses a receipt bigger than what is left, and closes only when the whole amount arrived', () => {
+    const op = supplyOperations(base)[0];
+    expect(() => addSupplyReceipt({ operation: op, amountCents: 100001, date: '2026-12-17' })).toThrow();
+    expect(() => addSupplyReceipt({ operation: op, amountCents: 0, date: '2026-12-17' })).toThrow();
+    expect(() => addSupplyReceipt({ operation: op, amountCents: 40000, date: '' })).toThrow();
+
+    const first = addSupplyReceipt({ operation: op, amountCents: 40000, date: '2026-12-17', time: '12:00' });
+    const rows = apply(base, first);
+    const op2 = supplyOperations(rows)[0];
+    expect(() => addSupplyReceipt({ operation: op2, amountCents: 60001, date: '2026-12-18' })).toThrow();
+
+    const second = addSupplyReceipt({ operation: op2, amountCents: 60000, date: '2026-12-18', time: '09:00' });
+    expect(second.status).toBe(SUPPLY_STATUS.received);
+    expect(second.remainingCents).toBe(0);
+    const done = supplyOperations(apply(base, second))[0];
+    expect(done.status).toBe(SUPPLY_STATUS.received);
+    expect(done.receivedCents).toBe(100000);
+    expect(() => addSupplyReceipt({ operation: done, amountCents: 1000, date: '2026-12-19' })).toThrow();
+  });
+
+  it('moves the drawer by the received amount only, on the day it arrived', () => {
+    const op = supplyOperations(base)[0];
+    const first = addSupplyReceipt({ operation: op, amountCents: 40000, date: '2026-12-17', time: '12:00' });
+    let rows = apply(base, first);
+    expect(drawerSupplierReceipts({ transactions: rows, date: '2026-12-16' })).toHaveLength(0);
+    const dayOne = drawerSupplierReceipts({ transactions: rows, date: '2026-12-17' });
+    expect(dayOne).toHaveLength(1);
+    expect(dayOne[0].amountCents).toBe(40000);
+
+    const second = addSupplyReceipt({ operation: supplyOperations(rows)[0], amountCents: 60000, date: '2026-12-18', time: '09:00' });
+    rows = apply(base, second);
+    expect(drawerSupplierReceipts({ transactions: rows, date: '2026-12-17' })[0].amountCents).toBe(40000);
+    expect(drawerSupplierReceipts({ transactions: rows, date: '2026-12-18' })[0].amountCents).toBe(60000);
+    expect(drawerSupplierReceipts({ transactions: rows, date: '2026-12-16' })).toHaveLength(0);
+    expect(drawerSupplierReceipts({ transactions: rows, date: '2026-12-17' }).length
+      + drawerSupplierReceipts({ transactions: rows, date: '2026-12-18' }).length).toBe(2);
   });
 });
 
