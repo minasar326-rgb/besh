@@ -1,21 +1,24 @@
 /**
  * الموردين والتوريد — كل المبالغ بالقروش كأعداد صحيحة.
  *
- * التوريد: المورد بيدّي العميل كاش يشغّله، والكاش ده بيتوزّع على محفظة واحدة
- * أو أكتر. كل توزيعة بتتسجل حركة «in» على المحفظة بتاريخ اليوم نفسه،
- * فمفيش أي طريقة رصيد المحفظة يتغير غير بالمبلغ اللي اتخصّص لها فعلًا.
+ * التوريد: العميل بيبعت فلوس من محفظته للمورد، والمورد بيجيب نفس المبلغ كاش للبيت.
+ * يعني العملية بتخرج من المحافظ الأول، وبتفضل «في انتظار الكاش» لحد ما يتعلّم
+ * إن الكاش وصل، وساعتها بس المبلغ بيدخل الدرج. الكاش الراجع = المبلغ بالظبط،
+ * مفيش فرق ولا عمولة.
  *
- * كل حركة توريد بتحمل: source = 'supplier'، وsupplierName وsupplierId،
- * وsupplyGroupId اللي بيربط توزيعات نفس العملية ببعض.
- * حركة التوريد مش حركة عميل، فمالهاش clientKind ومش بتظهر في الكاش إن/أوت.
+ * كل عملية توريد بتتسجل كحركات «out» على المحافظ اللي اخصم منها، بتاريخ يوم العملية،
+ * ومعلّمة بـ source = 'supplier' مع supplierName وsupplierId وsupplyGroupId.
+ * الحركات دي مش حركات عميل (مالهاش clientKind)، فالتسليم والكاش إن/أوت
+ * وأرقام ربح العملاء مش بتشوفها خالص.
  */
 import { isValidCents } from './accounting.js';
 
 export const SUPPLY_SOURCE = 'supplier';
+export const SUPPLY_STATUS = { waiting: 'waiting', received: 'received' };
+export const SUPPLY_STATUS_LABELS = { waiting: 'في انتظار الكاش', received: 'الكاش وصل' };
 
 const live = (records = []) => records.filter((record) => record && !record.deletedAt && !record.archivedAt);
 const amountOf = (record) => (isValidCents(record?.amountCents) ? record.amountCents : 0);
-const profitOf = (record) => (Number.isSafeInteger(record?.profitCents) ? record.profitCents : 0);
 const nameOf = (record) => String(record?.supplierName || record?.counterparty || '').trim();
 
 /** معرّف المورد من اسمه، عشان الاسم الواحد يفضل مورد واحد. */
@@ -23,16 +26,18 @@ export function supplierIdOf(name) {
   return String(name || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('ar');
 }
 
-/** هل الحركة دي عملية توريد من مورد؟ */
 export const isSupply = (transaction) => Boolean(transaction)
   && !transaction.deletedAt
   && !transaction.archivedAt
-  && transaction.type === 'in'
+  && transaction.type === 'out'
   && !transaction.clientKind
   && transaction.source === SUPPLY_SOURCE
   && Boolean(nameOf(transaction));
 
-/** كل عمليات التوريد، الأحدث الأول. */
+export const isSupplyReceived = (transaction) => isSupply(transaction)
+  && transaction.supplyStatus === SUPPLY_STATUS.received;
+
+/** كل حركات التوريد، الأحدث الأول. */
 export function supplyRows(transactions = []) {
   return live(transactions)
     .filter(isSupply)
@@ -44,40 +49,69 @@ export function supplyRows(transactions = []) {
       supplierName: nameOf(transaction),
       walletId: transaction.walletId,
       amountCents: amountOf(transaction),
-      profitCents: profitOf(transaction),
       note: transaction.note || '',
-      supplyGroupId: transaction.supplyGroupId || '',
+      supplyGroupId: transaction.supplyGroupId || transaction.id,
+      status: transaction.supplyStatus === SUPPLY_STATUS.received ? SUPPLY_STATUS.received : SUPPLY_STATUS.waiting,
+      receivedDate: transaction.receivedDate || '',
+      receivedTime: transaction.receivedTime || '',
     }))
     .sort((left, right) => `${right.date}T${right.time}`.localeCompare(`${left.date}T${left.time}`));
 }
 
-/**
- * ملخص كل مورد: إجمالي اللي سلّمه، الربح المسجّل على توريداته،
- * والفلوس اللي لسه في المحافظ اللي موّلها.
- *
- * «اللي لسه في المحافظ» = أرصدة المحافظ اللي دخلها توريد منه دلوقتي،
- * وده بيتحسب من نفس دفتر الحركات اللي الأرصدة بتتحسب منه، فمفيش انحراف.
- */
-export function supplierSummary({ transactions = [], wallets = [], balanceOf } = {}) {
+/** عمليات مجمّعة بالمجموعة: كل توريد عملية واحدة حتى لو اتقسم على أكتر من محفظة. */
+export function supplyOperations(transactions = []) {
+  const groups = new Map();
+  supplyRows(transactions).forEach((row) => {
+    const current = groups.get(row.supplyGroupId) || {
+      supplyGroupId: row.supplyGroupId,
+      supplierId: row.supplierId,
+      supplierName: row.supplierName,
+      date: row.date,
+      time: row.time,
+      note: row.note,
+      amountCents: 0,
+      wallets: [],
+      rowIds: [],
+      status: SUPPLY_STATUS.received,
+      receivedDate: row.receivedDate,
+      receivedTime: row.receivedTime,
+    };
+    current.amountCents += row.amountCents;
+    current.wallets.push({ walletId: row.walletId, amountCents: row.amountCents });
+    current.rowIds.push(row.id);
+    if (row.status === SUPPLY_STATUS.waiting) {
+      current.status = SUPPLY_STATUS.waiting;
+      current.receivedDate = '';
+      current.receivedTime = '';
+    }
+    groups.set(row.supplyGroupId, current);
+  });
+  return Array.from(groups.values())
+    .sort((left, right) => `${right.date}T${right.time}`.localeCompare(`${left.date}T${left.time}`));
+}
+
+/** ملخص كل مورد: اللي اتبعتله، اللي وصل كاش، واللي لسه بره. */
+export function supplierSummary({ transactions = [], wallets = [] } = {}) {
   const rows = supplyRows(transactions);
+  const walletById = new Map(wallets.map((wallet) => [wallet.id, wallet]));
   const groups = new Map();
   rows.forEach((row) => {
     const key = row.supplierId;
     const current = groups.get(key) || {
       supplierId: key,
       supplierName: row.supplierName,
-      suppliedCents: 0,
-      profitCents: 0,
-      operations: 0,
+      sentCents: 0,
+      receivedCents: 0,
+      outstandingCents: 0,
       groups: new Set(),
       walletIds: new Set(),
       lastDate: '',
       lastTime: '',
     };
-    current.suppliedCents += row.amountCents;
-    current.profitCents += row.profitCents;
-    current.operations += 1;
-    if (row.supplyGroupId) current.groups.add(row.supplyGroupId);
+    current.sentCents += row.amountCents;
+    if (row.status === SUPPLY_STATUS.received) current.receivedCents += row.amountCents;
+    else current.outstandingCents += row.amountCents;
+    current.groups.add(row.supplyGroupId);
     if (row.walletId) current.walletIds.add(row.walletId);
     if (`${row.date}T${row.time}` > `${current.lastDate}T${current.lastTime}`) {
       current.lastDate = row.date;
@@ -85,46 +119,40 @@ export function supplierSummary({ transactions = [], wallets = [], balanceOf } =
     }
     groups.set(key, current);
   });
-
-  const balanceFor = (wallet) => {
-    if (typeof balanceOf === 'function') {
-      const value = balanceOf(wallet);
-      return Number.isSafeInteger(value) ? value : 0;
-    }
-    return Number.isSafeInteger(wallet?.balanceCents) ? wallet.balanceCents : 0;
-  };
-  const walletById = new Map(wallets.map((wallet) => [wallet.id, wallet]));
-
   return Array.from(groups.values())
-    .map((group) => {
-      const funded = Array.from(group.walletIds).map((id) => {
-        const wallet = walletById.get(id);
-        return {
-          id,
-          name: wallet?.name || 'محفظة غير نشطة',
-          balanceCents: wallet ? balanceFor(wallet) : 0,
-        };
-      });
-      const heldCents = funded.reduce((total, wallet) => total + wallet.balanceCents, 0);
-      return {
-        supplierId: group.supplierId,
-        supplierName: group.supplierName,
-        suppliedCents: group.suppliedCents,
-        profitCents: group.profitCents,
-        operations: group.operations,
-        groupsCount: group.groups.size || group.operations,
-        wallets: funded,
-        heldCents,
-        lastDate: group.lastDate,
-        lastTime: group.lastTime,
-      };
-    })
-    .sort((left, right) => right.suppliedCents - left.suppliedCents);
+    .map((group) => ({
+      supplierId: group.supplierId,
+      supplierName: group.supplierName,
+      sentCents: group.sentCents,
+      receivedCents: group.receivedCents,
+      outstandingCents: group.outstandingCents,
+      operations: group.groups.size,
+      lastDate: group.lastDate,
+      lastTime: group.lastTime,
+      wallets: Array.from(group.walletIds).map((id) => ({
+        id,
+        name: walletById.get(id)?.name || 'محفظة غير نشطة',
+        balanceCents: Number.isSafeInteger(walletById.get(id)?.balanceCents) ? walletById.get(id).balanceCents : 0,
+      })),
+    }))
+    .sort((left, right) => right.outstandingCents - left.outstandingCents || right.sentCents - left.sentCents);
+}
+
+/** حركات الدرج من التوريد: الكاش بيوصل في يوم الاستلام، وبالمبلغ بالظبط. */
+export function drawerSupplierReceipts({ transactions = [], date }) {
+  return supplyRows(transactions)
+    .filter((row) => row.status === SUPPLY_STATUS.received && row.receivedDate === date)
+    .map((row) => ({
+      id: `supply-${row.id}`,
+      label: `كاش توريد وصل — ${row.supplierName}`,
+      amountCents: row.amountCents,
+      date: row.receivedDate,
+    }));
 }
 
 /**
  * توزيع مبلغ التوريد على المحافظ.
- * بيرفض أي توزيع مجموعه مش مساوي للمبلغ بالظبط، عشان الأرقام ما تنحرفش.
+ * بيرفض أي توزيع مجموعه مش مساوي للمبلغ بالظبط، عشان الأرصدة ما تنحرفش.
  */
 export function allocateSupply({ amountCents, allocations = [] }) {
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
@@ -133,39 +161,45 @@ export function allocateSupply({ amountCents, allocations = [] }) {
   const clean = allocations
     .map((row) => ({ walletId: row.walletId, amountCents: row.amountCents }))
     .filter((row) => row.amountCents > 0);
-  if (!clean.length) throw new Error('حدّد المحفظة اللي هيدخلها التوريد.');
+  if (!clean.length) throw new Error('حدّد المحفظة اللي هيخرج منها التوريد.');
   if (clean.some((row) => !row.walletId)) throw new Error('اختر محفظة لكل جزء من التوريد.');
   if (clean.some((row) => !Number.isSafeInteger(row.amountCents) || row.amountCents <= 0)) {
     throw new Error('كل جزء لازم يكون مبلغ صحيح أكبر من صفر.');
   }
   const total = clean.reduce((sum, row) => sum + row.amountCents, 0);
-  if (total !== amountCents) {
-    throw new Error('مجموع التوزيع لازم يساوي مبلغ التوريد بالظبط.');
-  }
+  if (total !== amountCents) throw new Error('مجموع التوزيع لازم يساوي مبلغ التوريد بالظبط.');
   return clean;
 }
 
-/** حركات التوريد الجاهزة للحفظ: واحدة لكل محفظة، وبتاريخ اليوم. */
-export function buildSupplyTransactions({ supplierName, amountCents, allocations, date, time, profitCents = 0, note = '', groupId }) {
+/** حركات التوريد الجاهزة للحفظ: «out» من كل محفظة، وبتدأ «في انتظار الكاش». */
+export function buildSupplyTransactions({ supplierName, amountCents, allocations, date, time, note = '', groupId }) {
   const name = String(supplierName || '').trim();
   if (!name) throw new Error('اكتب اسم المورد.');
   if (!date) throw new Error('تاريخ التوريد مطلوب.');
   const parts = allocateSupply({ amountCents, allocations });
-  const profit = Number.isSafeInteger(profitCents) && profitCents > 0 ? profitCents : 0;
-  if (profit >= amountCents) throw new Error('الربح لازم يكون أقل من مبلغ التوريد.');
   const id = supplierIdOf(name);
   const group = groupId || `sup-${date}-${time || '00:00'}-${id}`;
-  return parts.map((part, index) => ({
-    type: 'in',
+  return parts.map((part) => ({
+    type: 'out',
     source: SUPPLY_SOURCE,
     supplierName: name,
     supplierId: id,
     supplyGroupId: group,
+    supplyStatus: SUPPLY_STATUS.waiting,
     walletId: part.walletId,
     amountCents: part.amountCents,
-    profitCents: index === 0 ? profit : 0,
     date,
     time: time || '00:00',
     note: String(note || '').trim(),
   }));
+}
+
+/** الحقول اللي بتتحفظ عند تعليم عملية إن الكاش وصل. */
+export function receivedFields({ date, time }) {
+  if (!date) throw new Error('تاريخ الاستلام مطلوب.');
+  return {
+    supplyStatus: SUPPLY_STATUS.received,
+    receivedDate: date,
+    receivedTime: time || '00:00',
+  };
 }
