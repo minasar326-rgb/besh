@@ -38,6 +38,7 @@ import {
   SALE_ACCOUNT_ID, SALE_PAYMENT, SALE_PAYMENT_LABELS, isCreditSale, saleRecords, salesSummary,
 } from './lib/sales';
 import { cashFlow, walletCashPositions } from './lib/cashFlow';
+import { buildSupplyTransactions, supplierSummary, supplyRows } from './lib/suppliers';
 import { movementLabel, walletDetail } from './lib/walletDetail';
 import { REPORT_COLUMNS, dailyReport, indexLine } from './lib/dailyReport';
 import { AR_MONTHS, yearlyReport } from './lib/yearlyReport';
@@ -136,11 +137,12 @@ const NAV_ITEMS = [
   { id: 'home', title: 'الرئيسية', icon: Home },
   { id: 'wallets', title: 'المحافظ', icon: Wallet },
   { id: 'machine', title: 'فوري', icon: Banknote },
+  { id: 'suppliers', title: 'المورد', icon: HandCoins },
   { id: 'reports', title: 'التقارير', icon: FileSpreadsheet },
 ];
 // شريط الموبايل أربع خانات بس: الرئيسية، المحافظ، فوري، والمزيد (التقارير والإعدادات جواه).
 const MOBILE_NAV_ITEMS = NAV_ITEMS.slice(0, 3);
-const PAGE_TITLES = { wallet: 'تفاصيل المحفظة', deliver: 'تسليم', settings: 'الإعدادات', homeDetail: 'التفاصيل' };
+const PAGE_TITLES = { wallet: 'تفاصيل المحفظة', deliver: 'تسليم', settings: 'الإعدادات', homeDetail: 'التفاصيل', suppliers: 'المورد' };
 
 function App() {
   const [user, setUser] = useState(null);
@@ -505,6 +507,15 @@ function App() {
     setNotice(split.profitCents > 0
       ? `كسبت ${formatMoney(split.profitCents)} — سلّمت ${formatMoney(split.handedOverCents)} لـ${transaction.counterparty || 'العميل'}.`
       : `تم تسليم ${formatMoney(split.handedOverCents)} لـ${transaction.counterparty || 'العميل'}.`);
+  });
+
+  const addSupply = (payload) => withBusy(async () => {
+    const rows = buildSupplyTransactions({ ...payload, date: payload.date || selectedDate });
+    for (const fields of rows) {
+      // eslint-disable-next-line no-await-in-loop
+      await save('transactions', undefined, fields, null);
+    }
+    setNotice(`تم تسجيل توريد ${formatMoney(payload.amountCents)} من ${payload.supplierName}.`);
   });
 
   const undoDelivery = (transaction) => {
@@ -1321,6 +1332,25 @@ function App() {
           />}
         </div>;
       }
+      case 'suppliers': {
+        // رصيد كل محفظة النهاردة، عشان «فلوس المورد اللي في المحافظ» تبقى لحظة البلاغ.
+        const supplierWallets = activeWallets.map((wallet) => ({
+          ...wallet,
+          balanceCents: balanceForWallet(wallet, today()),
+        }));
+        const summary = supplierSummary({
+          transactions: activeTransactions,
+          wallets: supplierWallets,
+        });
+        return <SuppliersPage
+          suppliers={summary}
+          rows={supplyRows(activeTransactions)}
+          wallets={supplierWallets}
+          selectedDate={selectedDate}
+          busy={busy}
+          onSupply={addSupply}
+        />;
+      }
       case 'settings': return <SettingsPage
         backup={backup} lastBackupFile={lastBackupFile}
         darkMode={darkMode} setDarkMode={setDarkMode} onExport={exportBackup}
@@ -1461,6 +1491,151 @@ function SyncBadge({ state }) {
         : state === 'syncing' ? 'جارٍ المزامنة'
           : state === 'error' ? 'تعذرت المزامنة' : 'أوفلاين';
   return <span className={`sync-badge sync-${state}`} title={state === 'offline' ? 'البيانات المعروضة من التخزين المحلي وقد تحتاج اتصالًا للمزامنة' : ''}><i />{text}</span>;
+}
+
+function SuppliersPage({ suppliers, rows, wallets, selectedDate, busy, onSupply }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [amount, setAmount] = useState('');
+  const [profit, setProfit] = useState('');
+  const [note, setNote] = useState('');
+  const [date, setDate] = useState(selectedDate);
+  const [parts, setParts] = useState({});
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+
+  const safeCents = (value) => {
+    try { return parseMoneyToCents(value); } catch { return null; }
+  };
+  const amountCents = safeCents(amount) ?? 0;
+  const allocatedCents = wallets.reduce((sum, wallet) => sum + (safeCents(parts[wallet.id] || '') ?? 0), 0);
+  const remainingCents = amountCents - allocatedCents;
+  const normalized = query.trim().toLocaleLowerCase('ar');
+  const visible = suppliers.filter((supplier) => !normalized
+    || supplier.supplierName.toLocaleLowerCase('ar').includes(normalized));
+  const nowTime = () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+  const reset = () => {
+    setName(''); setAmount(''); setProfit(''); setNote(''); setParts({}); setError('');
+  };
+
+  const submit = async () => {
+    setError('');
+    const allocations = wallets
+      .map((wallet) => ({ walletId: wallet.id, amountCents: safeCents(parts[wallet.id] || '') ?? 0 }))
+      .filter((row) => row.amountCents > 0);
+    try {
+      await onSupply({
+        supplierName: name,
+        amountCents,
+        allocations,
+        date: date || selectedDate,
+        time: nowTime(),
+        profitCents: safeCents(profit) ?? 0,
+        note,
+      });
+      reset();
+      setOpen(false);
+    } catch (submitError) {
+      setError(submitError.message || 'تعذر تسجيل التوريد.');
+    }
+  };
+
+  return <section className="stack-lg">
+    <div className="section-heading">
+      <div>
+        <span className="section-kicker">الموردين</span>
+        <h2>المورد</h2>
+        <small className="muted-text">كل توريد بيتسجل في يومه على طول، وبيتوزّع على محفظة أو أكتر.</small>
+      </div>
+      <button className="button button-primary" onClick={() => { setOpen((current) => !current); setError(''); }}>
+        <Plus size={16} /> توريد جديد
+      </button>
+    </div>
+
+    {open && <div className="mini-card">
+      <div className="button-row">
+        <label className="field"><span>اسم المورد</span>
+          <input value={name} onChange={(event) => setName(event.target.value)} placeholder="اسم المورد" list="supplier-names" />
+        </label>
+        <datalist id="supplier-names">
+          {suppliers.map((supplier) => <option key={supplier.supplierId} value={supplier.supplierName} />)}
+        </datalist>
+        <label className="field"><span>المبلغ (جنيه)</span>
+          <input inputMode="decimal" value={arabicDigits(amount)} onChange={(event) => setAmount(arabicDigits(event.target.value))} placeholder="٠.٠٠" />
+        </label>
+      </div>
+      <div className="button-row">
+        <label className="field"><span>التاريخ</span>
+          <input className="date-picker" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+        </label>
+        <label className="field"><span>المكسب على التوريد (جنيه)</span>
+          <input inputMode="decimal" value={arabicDigits(profit)} onChange={(event) => setProfit(arabicDigits(event.target.value))} placeholder="اختياري" />
+        </label>
+      </div>
+      <label className="field"><span>ملاحظة</span>
+        <input value={note} onChange={(event) => setNote(event.target.value)} placeholder="اختياري" />
+      </label>
+      <p className="section-kicker">التوزيع على المحافظ</p>
+      {wallets.map((wallet) => <div className="list-row" key={wallet.id}>
+        <div className="transaction-main"><strong>{wallet.name}</strong><span className="muted-text">{formatMoney(wallet.balanceCents ?? 0)}</span></div>
+        <div className="transaction-meta">
+          <input inputMode="decimal" value={arabicDigits(parts[wallet.id] || '')} placeholder="٠.٠٠"
+            onChange={(event) => setParts((current) => ({ ...current, [wallet.id]: arabicDigits(event.target.value) }))} />
+        </div>
+      </div>)}
+      <div className="row-totals">
+        <span>المتبقي من المبلغ</span>
+        <strong className={remainingCents === 0 ? 'positive' : 'warning-text'}>{formatMoney(Math.abs(remainingCents))}{remainingCents < 0 ? ' زيادة' : ''}</strong>
+      </div>
+      {error && <p className="error-text">{error}</p>}
+      <div className="button-row">
+        <button className="button button-primary" disabled={busy || !name.trim() || amountCents <= 0 || remainingCents !== 0} onClick={submit}>
+          <Check size={16} /> سجّل التوريد
+        </button>
+        <button className="button button-quiet" disabled={busy} onClick={() => { reset(); setOpen(false); }}>إلغاء</button>
+      </div>
+    </div>}
+
+    <label className="search-field"><Search size={17} />
+      <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ابحث باسم المورد" />
+    </label>
+
+    {visible.length ? visible.map((supplier) => {
+      const supplierRows = rows.filter((row) => row.supplierId === supplier.supplierId).slice(0, 8);
+      return <article className="mini-card" key={supplier.supplierId}>
+        <div className="section-heading">
+          <div>
+            <strong>{supplier.supplierName}</strong>
+            <small className="muted-text">{supplier.operations} عملية · آخر توريد {supplier.lastDate || '—'}</small>
+          </div>
+          <strong className="positive">{formatMoney(supplier.suppliedCents)}</strong>
+        </div>
+        <div className="row-totals"><span>أرصدة المحافظ اللي دخلها توريد منه (دلوقتي)</span><strong>{formatMoney(supplier.heldCents)}</strong></div>
+        <small className="muted-text">ده رصيد المحفظة نفسه، مش رصيد منسوب للمورد.</small>
+        <div className="row-totals"><span>المكسب المسجّل على توريداته</span><strong className="positive">{formatMoney(supplier.profitCents)}</strong></div>
+        <div className="simple-list">
+          {supplier.wallets.map((wallet) => <div className="list-row" key={wallet.id}>
+            <div className="transaction-main"><strong>{wallet.name}</strong><span className="muted-text">رصيد المحفظة</span></div>
+            <div className="transaction-meta"><strong>{formatMoney(wallet.balanceCents)}</strong></div>
+          </div>)}
+        </div>
+        {supplierRows.length > 0 && <details>
+          <summary className="text-button">آخر عمليات التوريد</summary>
+          <div className="transaction-list">
+            {supplierRows.map((row) => <article className="transaction-row" key={row.id}>
+              <div className="transaction-type-icon type-in"><ArrowDownLeft size={18} /></div>
+              <div className="transaction-main">
+                <strong>{wallets.find((wallet) => wallet.id === row.walletId)?.name || 'محفظة غير نشطة'}</strong>
+                <span>{row.note || 'توريد'}{row.profitCents > 0 ? ` · مكسب ${formatMoney(row.profitCents)}` : ''}</span>
+              </div>
+              <div className="transaction-meta"><strong className="positive">+{formatMoney(row.amountCents)}</strong><small>{row.date} · {row.time}</small></div>
+            </article>)}
+          </div>
+        </details>}
+      </article>;
+    }) : <p className="muted-text">لسه مفيش توريد مسجّل. اضغط «توريد جديد» وسجّل أول عملية.</p>}
+  </section>;
 }
 
 function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeliver, onUndoDelivery, onSkipDelivery, onRestoreDelivery, onOpenWallet, initialTransactionId, onAfterDeliver }) {
