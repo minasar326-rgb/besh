@@ -24,6 +24,17 @@ export function navViewSignature(view) {
 // الخانات اللي بنعتبرها كتابة من المستخدم. التاريخ والاختيارات ليها قيمة افتراضية فمش بنعدّها.
 const TEXT_FIELD_TYPES = new Set(['text', 'number', 'tel', 'search', 'email', 'password', 'url']);
 
+/** عمق الشاشة: كل طبقة زيادة (صفحة أو نافذة أو فورم) بتزوّد خطوة. */
+export function viewDepth(view) {
+  let depth = 0;
+  if (view.page && view.page !== 'home') depth += 1;
+  if (view.page === 'wallet' || view.page === 'deliver' || view.page === 'homeDetail') depth += 1;
+  if (view.modal) depth += 1;
+  if (view.menuOpen) depth += 1;
+  if (view.showInstallHelp) depth += 1;
+  return depth;
+}
+
 /** فيه خانة كتابة فيها نص جوه طبقة مفتوحة؟ يعني فيه حاجة لسه ما اتحفظتش. */
 export function hasUnsavedInput(doc) {
   const guards = doc.querySelectorAll('[data-unsaved-guard]');
@@ -63,11 +74,20 @@ export function createBackStack({
   };
 
   return {
-    /** بنسجّل الشاشة اللي كنا فيها ونضيف خطوة في تاريخ المتصفح. */
-    record(previousView) {
+    /**
+     * بنسجّل الانتقال. لو الانتقال جوّه التطبيق (نافذة اتقفلت أو رجعنا لصفحة أعلى)
+     * بنستهلك خطوة من التاريخ بدل ما نضيف خطوة جديدة، عشان الرجوع ما يفتحش النافذة تاني.
+     */
+    record(previousView, nextView) {
+      if (nextView && viewDepth(nextView) < viewDepth(previousView)) {
+        // بنستهلك خطوة المتصفح؛ والـ popstate بعدها هو اللي بيشيل الشاشة من المكدس
+        history.back();
+        return 'consumed';
+      }
       views.push(previousView);
       if (views.length > limit) views.shift();
       rearm();
+      return 'pushed';
     },
     /** خطوة رجوع واحدة. */
     handlePop() {
