@@ -1348,6 +1348,8 @@ function App() {
         const supplierWallets = activeWallets.map((wallet) => ({
           ...wallet,
           balanceCents: balanceForWallet(wallet, today()),
+          // مكسب المحفظة زي ما هو، للعرض فقط — التوريد مش بيلمسه
+          profitCents: walletClientSummary({ walletId: wallet.id, transactions: activeTransactions }).profitCents,
         }));
         return <SuppliersPage
           suppliers={supplierSummary({ transactions: activeTransactions, wallets: supplierWallets })}
@@ -1503,6 +1505,8 @@ function SyncBadge({ state }) {
 
 function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onSupply, onReceive }) {
   const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState('all');
+  const [singleWalletId, setSingleWalletId] = useState('');
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -1515,8 +1519,19 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
     try { return parseMoneyToCents(value); } catch { return null; }
   };
   const amountCents = safeCents(amount) ?? 0;
-  const allocatedCents = wallets.reduce((sum, wallet) => sum + (safeCents(parts[wallet.id] || '') ?? 0), 0);
+  const singleWallet = wallets.find((wallet) => wallet.id === singleWalletId) || null;
+  const allocations = mode === 'one'
+    ? (singleWallet && amountCents > 0 ? [{ walletId: singleWallet.id, amountCents }] : [])
+    : wallets
+      .map((wallet) => ({ walletId: wallet.id, amountCents: safeCents(parts[wallet.id] || '') ?? 0 }))
+      .filter((row) => row.amountCents > 0);
+  const allocatedCents = allocations.reduce((sum, row) => sum + row.amountCents, 0);
   const remainingCents = amountCents - allocatedCents;
+  const overdrawn = mode === 'one'
+    ? Boolean(singleWallet) && amountCents > (singleWallet.balanceCents ?? 0)
+    : wallets.some((wallet) => (safeCents(parts[wallet.id] || '') ?? 0) > (wallet.balanceCents ?? 0));
+  const canSave = Boolean(name.trim()) && amountCents > 0 && !overdrawn
+    && (mode === 'one' ? Boolean(singleWallet) : remainingCents === 0 && allocations.length > 0);
   const normalized = query.trim().toLocaleLowerCase('ar');
   const visible = suppliers.filter((supplier) => !normalized
     || supplier.supplierName.toLocaleLowerCase('ar').includes(normalized));
@@ -1524,14 +1539,11 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
   const nowTime = () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
   const reset = () => {
-    setName(''); setAmount(''); setNote(''); setParts({}); setError('');
+    setName(''); setAmount(''); setNote(''); setParts({}); setSingleWalletId(''); setError('');
   };
 
   const submit = async () => {
     setError('');
-    const allocations = wallets
-      .map((wallet) => ({ walletId: wallet.id, amountCents: safeCents(parts[wallet.id] || '') ?? 0 }))
-      .filter((row) => row.amountCents > 0);
     try {
       await onSupply({ supplierName: name, amountCents, allocations, date: date || selectedDate, time: nowTime(), note });
       reset();
@@ -1539,6 +1551,27 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
     } catch (submitError) {
       setError(submitError.message || 'تعذر تسجيل التوريد.');
     }
+  };
+
+  const walletRow = (wallet) => {
+    const outCents = safeCents(parts[wallet.id] || '') ?? 0;
+    const balanceCents = wallet.balanceCents ?? 0;
+    const leftCents = balanceCents - outCents;
+    const over = outCents > balanceCents;
+    return <div className="list-row" key={wallet.id}>
+      <div className="transaction-main">
+        <strong>{wallet.name}</strong>
+        <span className="muted-text">
+          الرصيد {formatMoney(balanceCents)} · المكسب {formatMoney(wallet.profitCents ?? 0)} · هيخرج {formatMoney(outCents)} · يفضل{' '}
+          <b className={over ? 'error-text' : 'positive'}>{formatMoney(Math.abs(leftCents))}{over ? ' ناقص' : ''}</b>
+        </span>
+        {over && <small className="error-text">أكتر من اللي في المحفظة</small>}
+      </div>
+      <div className="transaction-meta">
+        <input inputMode="decimal" value={arabicDigits(parts[wallet.id] || '')} placeholder="٠.٠٠"
+          onChange={(event) => setParts((current) => ({ ...current, [wallet.id]: arabicDigits(event.target.value) }))} />
+      </div>
+    </div>;
   };
 
   return <section className="stack-lg">
@@ -1554,6 +1587,10 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
     </div>
 
     {open && <div className="mini-card">
+      <div className="button-row">
+        <button className={`button ${mode === 'all' ? 'button-primary' : 'button-quiet'}`} onClick={() => setMode('all')}>من كل المحافظ</button>
+        <button className={`button ${mode === 'one' ? 'button-primary' : 'button-quiet'}`} onClick={() => setMode('one')}>من محفظة واحدة</button>
+      </div>
       <div className="button-row">
         <label className="field"><span>اسم المورد</span>
           <input value={name} onChange={(event) => setName(event.target.value)} placeholder="اسم المورد" list="supplier-names" />
@@ -1573,21 +1610,36 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
           <input value={note} onChange={(event) => setNote(event.target.value)} placeholder="اختياري" />
         </label>
       </div>
-      <p className="section-kicker">هيخرج من أنهي محافظ</p>
-      {wallets.map((wallet) => <div className="list-row" key={wallet.id}>
-        <div className="transaction-main"><strong>{wallet.name}</strong><span className="muted-text">رصيد المحفظة {formatMoney(wallet.balanceCents ?? 0)}</span></div>
-        <div className="transaction-meta">
-          <input inputMode="decimal" value={arabicDigits(parts[wallet.id] || '')} placeholder="٠.٠٠"
-            onChange={(event) => setParts((current) => ({ ...current, [wallet.id]: arabicDigits(event.target.value) }))} />
+
+      {mode === 'one' ? <>
+        <p className="section-kicker">المحفظة اللي هيخرج منها</p>
+        <label className="field"><span>المحفظة</span>
+          <select value={singleWalletId} onChange={(event) => setSingleWalletId(event.target.value)}>
+            <option value="">اختر المحفظة</option>
+            {wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}
+          </select>
+        </label>
+        {singleWallet && <div className="row-totals">
+          <span>{`الرصيد ${formatMoney(singleWallet.balanceCents ?? 0)} · المكسب ${formatMoney(singleWallet.profitCents ?? 0)}`}</span>
+          <strong className={overdrawn ? 'error-text' : 'positive'}>
+            {`يفضل ${formatMoney(Math.abs((singleWallet.balanceCents ?? 0) - amountCents))}${overdrawn ? ' ناقص' : ''}`}
+          </strong>
+        </div>}
+        {overdrawn && <p className="error-text">المبلغ أكتر من اللي في المحفظة.</p>}
+      </> : <>
+        <p className="section-kicker">المحافظ كلها — اكتب المبلغ قدام اللي هتستخدمها</p>
+        <small className="muted-text">مفيش اختيار محفظة: كل المحافظ ظاهرة، واللي مش هتستخدمها سيبها فاضية.</small>
+        {wallets.map(walletRow)}
+        <div className="row-totals"><span>الإجمالي الموزّع</span><strong>{formatMoney(allocatedCents)}</strong></div>
+        <div className="row-totals">
+          <span>المتبقي من المبلغ</span>
+          <strong className={remainingCents === 0 ? 'positive' : 'warning-text'}>{formatMoney(Math.abs(remainingCents))}{remainingCents < 0 ? ' زيادة' : ''}</strong>
         </div>
-      </div>)}
-      <div className="row-totals">
-        <span>المتبقي من المبلغ</span>
-        <strong className={remainingCents === 0 ? 'positive' : 'warning-text'}>{formatMoney(Math.abs(remainingCents))}{remainingCents < 0 ? ' زيادة' : ''}</strong>
-      </div>
+      </>}
+
       {error && <p className="error-text">{error}</p>}
       <div className="button-row">
-        <button className="button button-primary" disabled={busy || !name.trim() || amountCents <= 0 || remainingCents !== 0} onClick={submit}>
+        <button className="button button-primary" disabled={busy || !canSave} onClick={submit}>
           <Check size={16} /> سجّل التوريد
         </button>
         <button className="button button-quiet" disabled={busy} onClick={() => { reset(); setOpen(false); }}>إلغاء</button>
@@ -1614,8 +1666,14 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
         <small className="muted-text">أرصدة المحافظ دي رصيد المحفظة نفسه، مش رصيد منسوب للمورد.</small>
         <div className="simple-list">
           {supplier.wallets.map((wallet) => <div className="list-row" key={wallet.id}>
-            <div className="transaction-main"><strong>{wallet.name}</strong><span className="muted-text">رصيد المحفظة دلوقتي</span></div>
-            <div className="transaction-meta"><strong>{formatMoney(wallet.balanceCents)}</strong></div>
+            <div className="transaction-main">
+              <strong>{wallet.name}</strong>
+              <span className="muted-text">اتورد منها للمورد ده {formatMoney(wallet.suppliedCents ?? 0)}</span>
+            </div>
+            <div className="transaction-meta">
+              <strong>{formatMoney(wallet.balanceCents)}</strong>
+              <small>رصيد المحفظة دلوقتي</small>
+            </div>
           </div>)}
         </div>
         {supplierOps.length > 0 && <details>
