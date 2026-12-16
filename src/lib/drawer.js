@@ -14,12 +14,14 @@
 import { DRAWER_ACCOUNT_ID, drawerClientMovements, owedToClientsCents } from './clientTransfers.js';
 import { drawerMachineMovements } from './machine.js';
 import { drawerDebtPayments } from './debts.js';
+import { drawerSupplierReceipts } from './suppliers.js';
 
 export function drawerMovements({ transactions = [], cardTransactions = [], debtPayments = [], date }) {
   return [
     ...drawerClientMovements({ transactions, date }),
     ...drawerMachineMovements({ cardTransactions, date }),
     ...drawerDebtPayments({ payments: debtPayments, date }),
+    ...drawerSupplierReceipts({ transactions, date }),
   ];
 }
 
