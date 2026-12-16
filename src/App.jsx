@@ -3,7 +3,7 @@ import {
   Activity, Archive, ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, BadgeDollarSign,
   Banknote, Boxes, CalendarDays, Check, CircleAlert, ClipboardList, Coins, Download,
   FileSpreadsheet, Filter, HandCoins, Home, LockKeyhole, LogOut, Menu, Moon, PiggyBank,
-  Plus, RefreshCw, Search, Send, Settings, ShieldCheck, Star, Sun, Trash2, Undo2, Wallet, X,
+  ChevronLeft, Plus, RefreshCw, Search, Send, Settings, ShieldCheck, Star, Sun, Trash2, Undo2, Wallet, X,
 } from 'lucide-react';
 import { getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth';
 import { auth, firebaseConfigured, googleProvider, persistenceReady } from './firebase';
@@ -1573,25 +1573,25 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
     }
   };
 
-  const figures = ({ balanceCents = 0, profitCents = 0, outCents = 0, leftCents = 0, over = false }) => <div className="cash-grid">
-    <div className="cash-cell"><span>الرصيد</span><strong>{formatMoney(balanceCents)}</strong></div>
-    <div className="cash-cell"><span>المكسب</span><strong>{formatMoney(profitCents)}</strong></div>
-    <div className="cash-cell"><span>هيخرج</span><strong>{formatMoney(outCents)}</strong></div>
-    <div className="cash-cell"><span>يفضل</span><strong className={over ? 'error-text' : 'positive'}>{formatMoney(Math.abs(leftCents))}{over ? ' ناقص' : ''}</strong></div>
+  const figures = ({ balanceCents = 0, profitCents = 0, outCents = 0, leftCents = 0, over = false }) => <div className="supply-figures">
+    <div><span>الرصيد</span><strong>{formatMoney(balanceCents)}</strong></div>
+    <div><span>المكسب</span><strong>{formatMoney(profitCents)}</strong></div>
+    <div><span>هيخرج</span><strong>{formatMoney(outCents)}</strong></div>
+    <div><span>يفضل</span><strong className={over ? 'error-text' : 'positive'}>{formatMoney(Math.abs(leftCents))}{over ? ' ناقص' : ''}</strong></div>
   </div>;
 
   const walletRow = (wallet) => {
     const outCents = safeCents(parts[wallet.id] || '') ?? 0;
     const balanceCents = wallet.balanceCents ?? 0;
     const over = outCents > balanceCents;
-    return <div className="mini-card mini-card-static" key={wallet.id}>
-      <div className="split-row">
+    return <div className="mini-card mini-card-static supply-wallet" key={wallet.id}>
+      <div className="supply-wallet-head">
         <strong>{wallet.name}</strong>
-        <input className="supply-input" inputMode="decimal" value={arabicDigits(parts[wallet.id] || '')} placeholder="٠.٠٠"
-          onChange={(event) => setParts((current) => ({ ...current, [wallet.id]: arabicDigits(event.target.value) }))} />
+        {over && <small className="error-text">أكتر من اللي في المحفظة</small>}
       </div>
+      <input className="supply-input" inputMode="decimal" value={arabicDigits(parts[wallet.id] || '')} placeholder="٠.٠٠"
+        onChange={(event) => setParts((current) => ({ ...current, [wallet.id]: arabicDigits(event.target.value) }))} />
       {figures({ balanceCents, profitCents: wallet.profitCents ?? 0, outCents, leftCents: balanceCents - outCents, over })}
-      {over && <small className="error-text">أكتر من اللي في المحفظة</small>}
     </div>;
   };
 
@@ -1639,7 +1639,7 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
             {wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}
           </select>
         </label>
-        {singleWallet && <div className="mini-card mini-card-static">
+        {singleWallet && <div className="mini-card mini-card-static supply-wallet">
           {figures({
             balanceCents: singleWallet.balanceCents ?? 0,
             profitCents: singleWallet.profitCents ?? 0,
@@ -1687,23 +1687,23 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
             <strong className={supplier.outstandingCents > 0 ? 'warning-text' : 'positive'}>{formatMoney(supplier.outstandingCents)}</strong>
           </div>
 
-          <div className="mini-card mini-card-static">
-            <div className="split-row"><span>إجمالي اللي اتبعتله</span><strong>{formatMoney(supplier.sentCents)}</strong></div>
-            <div className="split-row"><span>كاش وصل منه</span><strong className="positive">{formatMoney(supplier.receivedCents)}</strong></div>
-            <div className="split-row"><span>لسه بره (في انتظار الكاش)</span><strong>{formatMoney(supplier.outstandingCents)}</strong></div>
+          <div className="supply-figures supply-figures-three">
+            <div><span>إجمالي اللي اتبعتله</span><strong>{formatMoney(supplier.sentCents)}</strong></div>
+            <div><span>كاش وصل منه</span><strong className="positive">{formatMoney(supplier.receivedCents)}</strong></div>
+            <div><span>لسه بره (في انتظار الكاش)</span><strong>{formatMoney(supplier.outstandingCents)}</strong></div>
           </div>
 
           <div className="stack-sm">
             <p className="section-kicker">المحافظ</p>
             <small className="muted-text">أرصدة المحافظ دي رصيد المحفظة نفسه، مش رصيد منسوب للمورد.</small>
-            {supplier.wallets.map((wallet) => <div className="mini-card mini-card-static" key={wallet.id}>
-              <div className="split-row">
+            {supplier.wallets.map((wallet) => <div className="mini-card mini-card-static supply-wallet" key={wallet.id}>
+              <div className="supply-wallet-head">
                 <strong>{wallet.name}</strong>
-                <strong>{formatMoney(wallet.balanceCents)}</strong>
+                <small className="muted-text">رصيد المحفظة دلوقتي</small>
               </div>
-              <div className="split-row">
-                <small>اتورد منها للمورد ده {formatMoney(wallet.suppliedCents ?? 0)}</small>
-                <small>رصيد المحفظة دلوقتي</small>
+              <div className="supply-figures supply-figures-two">
+                <div><span>الرصيد</span><strong>{formatMoney(wallet.balanceCents)}</strong></div>
+                <div><span>اتورد منها للمورد ده</span><strong>{formatMoney(wallet.suppliedCents ?? 0)}</strong></div>
               </div>
             </div>)}
           </div>
@@ -1725,14 +1725,14 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
                       <strong>{operation.wallets.map((part) => walletName(part.walletId)).join(' + ')}</strong>
                       <span className={`supply-state supply-state-${operation.status}`}>{stateLabel}</span>
                     </div>
-                    <small className="muted-text">
-                      {operation.note ? `${operation.note} · ` : ''}
-                      {`وصل ${formatMoney(operation.receivedCents || 0)} من ${formatMoney(operation.amountCents)}`}
-                      {remaining > 0 ? ` · فاضل ${formatMoney(remaining)}` : ''}
-                    </small>
+                    <div className="supply-figures supply-figures-three">
+                      <div><span>وصل</span><strong className="positive">{formatMoney(operation.receivedCents || 0)}</strong></div>
+                      <div><span>من</span><strong>{formatMoney(operation.amountCents)}</strong></div>
+                      <div><span>فاضل</span><strong className={remaining > 0 ? 'warning-text' : 'positive'}>{formatMoney(remaining)}</strong></div>
+                    </div>
                     <div className="split-row">
                       <small className="muted-text">{operation.date} · {operation.time}</small>
-                      <strong className="negative">−{formatMoney(operation.amountCents)}</strong>
+                      <small className="muted-text">{operation.note || ''}</small>
                     </div>
                     {settled
                       ? <span className="supply-settled"><Check size={14} /> تم الاستلام بالكامل</span>
@@ -1982,19 +1982,21 @@ function HomePage({
     <button type="button" className="home-entry" onClick={onOpenSales}>
       <span className="home-entry-icon"><Coins size={18} /></span>
       <span className="home-entry-copy"><strong>المبيعات والشكك</strong><small>بيع جديد · سجل المبيعات · شكك العملاء</small></span>
+      <ChevronLeft className="home-entry-chevron" size={18} />
     </button>
 
     <button type="button" className="home-entry" onClick={() => onOpenSupply?.()}>
       <span className="home-entry-icon"><HandCoins size={18} /></span>
       <span className="home-entry-copy"><strong>توريد</strong><small>توريد جديد للمورد · اللي في انتظار الكاش</small></span>
+      <ChevronLeft className="home-entry-chevron" size={18} />
     </button>
 
     <section className="cash-card">
-      <div className="cash-grid">
-        <div className="cash-cell"><span>كاش إن</span><strong className="positive">{money(cash.cashInCents)}</strong></div>
-        <div className="cash-cell"><span>كاش أوت</span><strong className="negative">{money(cash.cashOutCents)}</strong></div>
-        <div className="cash-cell"><span>المكسب</span><strong>{money(summary.profitCents)}</strong></div>
-        <div className="cash-cell"><span>الدرج المفروض</span><strong>{money(summary.balances.drawerCents)}</strong></div>
+      <div className="stat-grid">
+        <div className="stat-cell"><span>كاش إن</span><strong className="positive">{money(cash.cashInCents)}</strong></div>
+        <div className="stat-cell"><span>كاش أوت</span><strong className="negative">{money(cash.cashOutCents)}</strong></div>
+        <div className="stat-cell"><span>المكسب</span><strong>{money(summary.profitCents)}</strong></div>
+        <div className="stat-cell"><span>الدرج المفروض</span><strong>{money(summary.balances.drawerCents)}</strong></div>
       </div>
       {(cash.cashIn.length > 0 || cash.cashOut.length > 0) && <div className="cash-rows">
         {[...cash.cashIn.slice(0, 2).map((row) => ({ ...row, direction: 'in' })), ...cash.cashOut.slice(0, 2).map((row) => ({ ...row, direction: 'out' }))].map((row) => <div className="cash-row" key={`${row.direction}-${row.id}`}>
@@ -2026,8 +2028,8 @@ function HomePage({
       <div className="chart-bars" role="group" aria-label="آخر أسبوعين — دوس على أي يوم تجمعه مع غيره">
         {series.map((day) => {
           const active = pickedDays.includes(day.date);
-          const barPx = Math.max(4, Math.round((Math.abs(day.profitCents) / peak) * 84));
-          return <button key={day.date} type="button" aria-pressed={active} title={`${day.date} · ${money(day.profitCents)}`} className={`chart-bar ${active ? 'chart-bar-active' : ''} ${day.profitCents < 0 ? 'chart-bar-negative' : ''}`} onClick={() => toggleDay(day.date)}>
+          const barPx = Math.max(day.profitCents === 0 ? 6 : 4, Math.round((Math.abs(day.profitCents) / peak) * 84));
+          return <button key={day.date} type="button" aria-pressed={active} title={`${day.date} · ${money(day.profitCents)}`} className={`chart-bar ${active ? 'chart-bar-active' : ''} ${day.profitCents < 0 ? 'chart-bar-negative' : ''} ${day.profitCents === 0 ? 'chart-bar-empty' : ''}`} onClick={() => toggleDay(day.date)}>
             <span className="chart-bar-fill" style={{ height: `${barPx}px` }} />
             <small>{arabicDigits(Number(day.date.slice(8)))}</small>
           </button>;
@@ -2042,21 +2044,28 @@ function HomePage({
     </section>
 
     <h3 className="home-section-title">الفلوس</h3>
-    <div className="mini-grid">
-      <button type="button" className="mini-card" onClick={onOpenWallets}><span>المحافظ</span><strong>{money(summary.balances.walletsCents)}</strong></button>
-      <button type="button" className="mini-card" onClick={onOpenMachine}><span>فوري</span><strong>{money(summary.balances.machineCents)}</strong></button>
-      <button type="button" className="mini-card" onClick={onOpenDrawer}><span>الدرج</span><strong>{money(summary.balances.drawerCents)}</strong></button>
+    <div className="stat-card">
+      <div className="stat-grid stat-grid-three">
+        <button type="button" className="stat-cell" onClick={onOpenWallets}><span>المحافظ</span><strong>{money(summary.balances.walletsCents)}</strong></button>
+        <button type="button" className="stat-cell" onClick={onOpenMachine}><span>فوري</span><strong>{money(summary.balances.machineCents)}</strong></button>
+        <button type="button" className="stat-cell" onClick={onOpenDrawer}><span>الدرج</span><strong>{money(summary.balances.drawerCents)}</strong></button>
+      </div>
     </div>
 
     <h3 className="home-section-title">الحركة</h3>
-    <div className="mini-grid mini-grid-four">
-      <button type="button" className="mini-card" onClick={() => onOpenDetail('in')}><span>دخل</span><strong>{money(summary.incomingCents)}</strong></button>
-      <button type="button" className="mini-card" onClick={() => onOpenDetail('out')}><span>خرج</span><strong>{money(summary.outgoingCents)}</strong></button>
-      <button type="button" className="mini-card" onClick={() => onOpenDetail('delivered')}><span>اتسلّم</span><strong>{arabicDigits(summary.deliveredCount)} · {money(summary.deliveredCents)}</strong></button>
-      <button type="button" className="mini-card" onClick={() => onOpenDetail('pending')}><span>لسه ما استلموش</span><strong>{arabicDigits(summary.pendingCount)} · {money(summary.pendingCents)}</strong></button>
+    <div className="stat-card">
+      <div className="stat-grid">
+        <button type="button" className="stat-cell" onClick={() => onOpenDetail('in')}><span>دخل</span><strong>{money(summary.incomingCents)}</strong></button>
+        <button type="button" className="stat-cell" onClick={() => onOpenDetail('out')}><span>خرج</span><strong>{money(summary.outgoingCents)}</strong></button>
+        <button type="button" className="stat-cell" onClick={() => onOpenDetail('delivered')}><span>اتسلّم</span><strong>{arabicDigits(summary.deliveredCount)} · {money(summary.deliveredCents)}</strong></button>
+        <button type="button" className="stat-cell" onClick={() => onOpenDetail('pending')}><span>لسه ما استلموش</span><strong>{arabicDigits(summary.pendingCount)} · {money(summary.pendingCents)}</strong></button>
+      </div>
     </div>
 
-    <div className="section-heading"><div><h3>آخر المكاسب</h3></div><button type="button" className="text-button" onClick={() => onOpenDetail('profits')}>عرض الكل</button></div>
+    <div className="section-heading">
+      <h3 className="home-section-title">آخر المكاسب</h3>
+      <button type="button" className="text-button" onClick={() => onOpenDetail('profits')}>عرض الكل</button>
+    </div>
     {profitEvents.length ? <div className="simple-list">{profitEvents.slice(0, 5).map((event) => <div className="list-row" key={event.id}>
       <div><strong>{profitEventLabel(event, formatMoney)}</strong><small>{event.date}{event.time ? ` · ${event.time}` : ''}</small></div>
       <strong className="positive">+{money(event.profitCents)}</strong>
