@@ -347,9 +347,11 @@ function App() {
     navViewRef.current = navView;
     navSignatureRef.current = navSignature;
     if (navSignature === previousSignature) return;
-    if (navRestoreRef.current === navSignature) { navRestoreRef.current = null; return; }
+    const pendingRestore = navRestoreRef.current;
+    navRestoreRef.current = null;
+    if (pendingRestore === navSignature) return;
     if (!navArmedRef.current) return;
-    backStackRef.current.record(previousView);
+    backStackRef.current.record(previousView, navView);
   }, [navView, navSignature]);
 
   // الرجوع: الطبقات الأول، وبعدين خطوة لورا، وعلى الرئيسية رسالة قصيرة
