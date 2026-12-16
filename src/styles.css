@@ -672,3 +672,81 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
 @media (max-width: 760px) {
   .mini-grid:not(.mini-grid-four):not(.mini-grid-two) > .mini-card:last-child:nth-child(odd) { grid-column: span 2; }
 }
+
+/* ===== نظام الشكل: مقياس واحد للخطوط، أسطح موحدة، وأرقام متراصة ===== */
+.home-section-title {
+  display: flex; align-items: center; gap: 8px;
+  margin: 12px 0 2px; color: #33434a; font-size: 12px; font-weight: 800;
+}
+.home-section-title::before { content: ""; width: 3px; height: 14px; border-radius: 2px; background: #0f766e; }
+
+/* البطل: المكسب */
+.profit-card { gap: 6px; padding: 18px 18px 16px; }
+.profit-card > span { font-size: 11px; font-weight: 600; opacity: .9; }
+.profit-card > strong { font-size: 32px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.profit-split { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; font-size: 11px; line-height: 1.7; opacity: .95; }
+
+/* كارت أرقام واحد، والخلايا مفصولة بخطوط رفيعة */
+.stat-card { border: 1px solid #e8edef; border-radius: 14px; background: #fff; overflow: hidden; }
+.stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.stat-grid-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.stat-cell {
+  display: grid; gap: 4px; align-content: start; justify-items: start;
+  padding: 13px 14px; border: 0; border-inline-start: 1px solid #eef2f3;
+  background: transparent; color: inherit; font: inherit; text-align: start;
+}
+.stat-cell:first-child { border-inline-start: 0; }
+.stat-cell span { font-size: 10px; font-weight: 600; color: #8c989d; }
+.stat-cell strong { font-size: 17px; font-weight: 800; line-height: 1.25; color: #1f3d3a; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+button.stat-cell { cursor: pointer; }
+button.stat-cell:hover { background: #f6fbfa; }
+
+/* أزرار الأقسام: مليانة بلون الأساس ومؤشرة */
+.home-entry { padding: 14px 15px; border-color: #a8dcd2; background: #ddf2ee; color: #0b5f59; }
+.home-entry:hover { border-color: #0f766e; background: #cdece6; }
+.home-entry-copy strong { font-size: 13px; font-weight: 800; }
+.home-entry-copy small { font-size: 10px; color: #4a7f79; }
+.home-entry-chevron { flex: 0 0 auto; margin-inline-start: auto; color: #0f766e; }
+
+/* الرسم: خط أساس رفيع وأعمدة الأيام الفاضية باينة */
+.chart-bars { position: relative; }
+.chart-bars::after { content: ""; position: absolute; inset-inline: 0; bottom: 12px; height: 1px; background: #eef2f3; }
+.chart-bar-empty .chart-bar-fill { background: #e4ebed; }
+
+/* صفوف الأرقام في المورد والتوريد: اسم فوق، رقم تحته، من نفس الحافة */
+.supply-figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px; }
+.supply-figures-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.supply-figures-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.supply-figures > div { display: grid; gap: 3px; align-content: start; justify-items: start; }
+.supply-figures span { font-size: 10px; font-weight: 600; color: #8c989d; }
+.supply-figures strong { font-size: 14px; font-weight: 800; color: #1f3d3a; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.supply-wallet { gap: 10px; }
+.supply-wallet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.supply-wallet-head strong { font-size: 13px; }
+.supply-input { width: 100%; }
+.supply-receive .supply-input { width: 120px; }
+
+@media (max-width: 760px) {
+  .stat-grid, .stat-grid-three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-cell:nth-child(odd) { border-inline-start: 0; }
+  .stat-cell:nth-child(n+3) { border-block-start: 1px solid #eef2f3; }
+  .stat-cell strong { font-size: 15px; }
+  .supply-figures { gap: 8px; }
+  .supply-figures strong { font-size: 12px; }
+  .supply-figures span { font-size: 9px; }
+}
+.dark .stat-card { background: #192427; border-color: #2b393d; }
+.dark .stat-cell { border-color: #263438; }
+.dark .stat-cell strong, .dark .supply-figures strong { color: #dbe7e6; }
+.dark .home-entry { background: #16332f; border-color: #2a5a53; color: #8fd8cc; }
+
+/* محاذاة صريحة للأرقام: تبدأ من نفس حافة الاسم */
+.stat-cell, .supply-figures > div { direction: rtl; }
+.stat-cell span, .stat-cell strong,
+.supply-figures span, .supply-figures strong { justify-self: start; text-align: start; }
+.profit-split { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #ffffff2e; font-size: 11px; line-height: 1.7; }
+.profit-split span { display: inline-flex; align-items: baseline; gap: 6px; }
+
+@media (max-width: 760px) {
+  .stat-grid-three .stat-cell:last-child:nth-child(odd) { grid-column: 1 / -1; border-inline-start: 0; }
+}
