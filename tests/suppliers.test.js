@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { calculateWalletDay } from '../src/lib/accounting.js';
+import { clientProfitCents } from '../src/lib/clientTransfers.js';
 import {
   SUPPLY_STATUS, allocateSupply, buildSupplyTransactions, drawerSupplierReceipts,
   isSupply, receivedFields, supplierIdOf, supplierSummary, supplyOperations, supplyRows,
@@ -94,6 +96,25 @@ describe('supplier summary', () => {
     expect(rows.find((row) => row.supplierName === 'مورد تاني').outstandingCents).toBe(20000);
   });
 
+  it('totals what each supplier supplied into each wallet, separate from the balance', () => {
+    const transactions = [
+      supply({ id: 'a1', walletId: 'w1', amountCents: 60000, supplyStatus: SUPPLY_STATUS.received, receivedDate: '2026-12-17' }),
+      supply({ id: 'a2', walletId: 'w1', amountCents: 15000, supplyGroupId: 'g9' }),
+      supply({ id: 'a3', walletId: 'w2', amountCents: 40000 }),
+      supply({ id: 'b1', supplierName: 'مورد تاني', supplierId: supplierIdOf('مورد تاني'), walletId: 'w2', amountCents: 20000, supplyGroupId: 'g2' }),
+    ];
+    const rows = supplierSummary({ transactions, wallets });
+    const first = rows.find((row) => row.supplierName === 'أحمد المورد');
+    const w1 = first.wallets.find((wallet) => wallet.id === 'w1');
+    const w2 = first.wallets.find((wallet) => wallet.id === 'w2');
+    expect(w1.suppliedCents).toBe(75000);
+    expect(w2.suppliedCents).toBe(40000);
+    expect(w1.balanceCents).toBe(70000);
+    const other = rows.find((row) => row.supplierName === 'مورد تاني');
+    expect(other.wallets.find((wallet) => wallet.id === 'w2').suppliedCents).toBe(20000);
+    expect(other.sentCents).toBe(20000);
+  });
+
   it('drops deleted supplies and lists newest first', () => {
     const transactions = [
       supply({ id: 'old', date: '2026-12-15', time: '09:00', supplyGroupId: 'g1' }),
@@ -102,5 +123,29 @@ describe('supplier summary', () => {
     ];
     expect(supplyRows(transactions).map((row) => row.id)).toEqual(['new', 'old']);
     expect(supplierSummary({ transactions, wallets })[0].sentCents).toBe(200000);
+  });
+});
+
+describe('a supply never touches recorded profit', () => {
+  it('leaves the wallet profit figure exactly as it was', () => {
+    const clientSend = {
+      id: 'c1', type: 'in', clientKind: 'send', walletId: 'w1',
+      amountCents: 50000, profitCents: 7000, date: '2026-12-15', time: '09:00',
+    };
+    const before = clientProfitCents([clientSend]);
+    const rows = buildSupplyTransactions({
+      supplierName: 'أحمد المورد', amountCents: 30000,
+      allocations: [{ walletId: 'w1', amountCents: 30000 }],
+      date: '2026-12-16', time: '10:00',
+    });
+    const after = clientProfitCents([clientSend, ...rows]);
+    expect(before).toBe(7000);
+    expect(after).toBe(before);
+
+    const dayBefore = calculateWalletDay({ walletId: 'w1', date: '2026-12-15', openingBalanceCents: 100000, transactions: [clientSend] });
+    const dayAfter = calculateWalletDay({ walletId: 'w1', date: '2026-12-16', openingBalanceCents: dayBefore.expectedBalanceCents, transactions: rows });
+    expect(dayAfter.outgoingCents).toBe(30000);
+    expect(dayAfter.incomingCents).toBe(0);
+    expect(dayAfter.expectedBalanceCents).toBe(150000 - 30000);
   });
 });
