@@ -1573,24 +1573,25 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
     }
   };
 
+  const figures = ({ balanceCents = 0, profitCents = 0, outCents = 0, leftCents = 0, over = false }) => <div className="cash-grid">
+    <div className="cash-cell"><span>الرصيد</span><strong>{formatMoney(balanceCents)}</strong></div>
+    <div className="cash-cell"><span>المكسب</span><strong>{formatMoney(profitCents)}</strong></div>
+    <div className="cash-cell"><span>هيخرج</span><strong>{formatMoney(outCents)}</strong></div>
+    <div className="cash-cell"><span>يفضل</span><strong className={over ? 'error-text' : 'positive'}>{formatMoney(Math.abs(leftCents))}{over ? ' ناقص' : ''}</strong></div>
+  </div>;
+
   const walletRow = (wallet) => {
     const outCents = safeCents(parts[wallet.id] || '') ?? 0;
     const balanceCents = wallet.balanceCents ?? 0;
-    const leftCents = balanceCents - outCents;
     const over = outCents > balanceCents;
-    return <div className="list-row" key={wallet.id}>
-      <div className="transaction-main">
+    return <div className="mini-card mini-card-static" key={wallet.id}>
+      <div className="split-row">
         <strong>{wallet.name}</strong>
-        <span className="muted-text">
-          الرصيد {formatMoney(balanceCents)} · المكسب {formatMoney(wallet.profitCents ?? 0)} · هيخرج {formatMoney(outCents)} · يفضل{' '}
-          <b className={over ? 'error-text' : 'positive'}>{formatMoney(Math.abs(leftCents))}{over ? ' ناقص' : ''}</b>
-        </span>
-        {over && <small className="error-text">أكتر من اللي في المحفظة</small>}
-      </div>
-      <div className="transaction-meta">
-        <input inputMode="decimal" value={arabicDigits(parts[wallet.id] || '')} placeholder="٠.٠٠"
+        <input className="supply-input" inputMode="decimal" value={arabicDigits(parts[wallet.id] || '')} placeholder="٠.٠٠"
           onChange={(event) => setParts((current) => ({ ...current, [wallet.id]: arabicDigits(event.target.value) }))} />
       </div>
+      {figures({ balanceCents, profitCents: wallet.profitCents ?? 0, outCents, leftCents: balanceCents - outCents, over })}
+      {over && <small className="error-text">أكتر من اللي في المحفظة</small>}
     </div>;
   };
 
@@ -1606,23 +1607,22 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
       </button>
     </div>
 
-    {open && <div className="mini-card">
+    {open && <div className="mini-card mini-card-static stack-md">
       <div className="button-row">
         <button className={`button ${mode === 'all' ? 'button-primary' : 'button-quiet'}`} onClick={() => setMode('all')}>من كل المحافظ</button>
         <button className={`button ${mode === 'one' ? 'button-primary' : 'button-quiet'}`} onClick={() => setMode('one')}>من محفظة واحدة</button>
       </div>
-      <div className="button-row">
+
+      <datalist id="supplier-names">
+        {suppliers.map((supplier) => <option key={supplier.supplierId} value={supplier.supplierName} />)}
+      </datalist>
+      <div className="form-grid">
         <label className="field"><span>اسم المورد</span>
           <input value={name} onChange={(event) => setName(event.target.value)} placeholder="اسم المورد" list="supplier-names" />
         </label>
-        <datalist id="supplier-names">
-          {suppliers.map((supplier) => <option key={supplier.supplierId} value={supplier.supplierName} />)}
-        </datalist>
         <label className="field"><span>المبلغ (جنيه)</span>
           <input inputMode="decimal" value={arabicDigits(amount)} onChange={(event) => setAmount(arabicDigits(event.target.value))} placeholder="٠.٠٠" />
         </label>
-      </div>
-      <div className="button-row">
         <label className="field"><span>التاريخ</span>
           <input className="date-picker" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
         </label>
@@ -1631,7 +1631,7 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
         </label>
       </div>
 
-      {mode === 'one' ? <>
+      {mode === 'one' ? <div className="stack-sm">
         <p className="section-kicker">المحفظة اللي هيخرج منها</p>
         <label className="field"><span>المحفظة</span>
           <select value={singleWalletId} onChange={(event) => setSingleWalletId(event.target.value)}>
@@ -1639,23 +1639,28 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
             {wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}</option>)}
           </select>
         </label>
-        {singleWallet && <div className="row-totals">
-          <span>{`الرصيد ${formatMoney(singleWallet.balanceCents ?? 0)} · المكسب ${formatMoney(singleWallet.profitCents ?? 0)}`}</span>
-          <strong className={overdrawn ? 'error-text' : 'positive'}>
-            {`يفضل ${formatMoney(Math.abs((singleWallet.balanceCents ?? 0) - amountCents))}${overdrawn ? ' ناقص' : ''}`}
-          </strong>
+        {singleWallet && <div className="mini-card mini-card-static">
+          {figures({
+            balanceCents: singleWallet.balanceCents ?? 0,
+            profitCents: singleWallet.profitCents ?? 0,
+            outCents: amountCents,
+            leftCents: (singleWallet.balanceCents ?? 0) - amountCents,
+            over: overdrawn,
+          })}
         </div>}
         {overdrawn && <p className="error-text">المبلغ أكتر من اللي في المحفظة.</p>}
-      </> : <>
+      </div> : <div className="stack-sm">
         <p className="section-kicker">المحافظ كلها — اكتب المبلغ قدام اللي هتستخدمها</p>
         <small className="muted-text">مفيش اختيار محفظة: كل المحافظ ظاهرة، واللي مش هتستخدمها سيبها فاضية.</small>
-        {wallets.map(walletRow)}
-        <div className="row-totals"><span>الإجمالي الموزّع</span><strong>{formatMoney(allocatedCents)}</strong></div>
-        <div className="row-totals">
-          <span>المتبقي من المبلغ</span>
-          <strong className={remainingCents === 0 ? 'positive' : 'warning-text'}>{formatMoney(Math.abs(remainingCents))}{remainingCents < 0 ? ' زيادة' : ''}</strong>
+        <div className="stack-sm">{wallets.map(walletRow)}</div>
+        <div className="mini-card mini-card-static">
+          <div className="split-row"><span>الإجمالي الموزّع</span><strong>{formatMoney(allocatedCents)}</strong></div>
+          <div className="split-row">
+            <span>المتبقي من المبلغ</span>
+            <strong className={remainingCents === 0 ? 'positive' : 'warning-text'}>{formatMoney(Math.abs(remainingCents))}{remainingCents < 0 ? ' زيادة' : ''}</strong>
+          </div>
         </div>
-      </>}
+      </div>}
 
       {error && <p className="error-text">{error}</p>}
       <div className="button-row">
@@ -1670,72 +1675,83 @@ function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onS
       <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ابحث باسم المورد" />
     </label>
 
-    {visible.length ? visible.map((supplier) => {
-      const supplierOps = operations.filter((operation) => operation.supplierId === supplier.supplierId).slice(0, 10);
-      return <article className="mini-card" key={supplier.supplierId}>
-        <div className="section-heading">
-          <div>
-            <strong>{supplier.supplierName}</strong>
-            <small className="muted-text">{supplier.operations} عملية · آخر عملية {supplier.lastDate || '—'}</small>
-          </div>
-          <strong className={supplier.outstandingCents > 0 ? 'warning-text' : 'positive'}>{formatMoney(supplier.outstandingCents)}</strong>
-        </div>
-        <div className="row-totals"><span>إجمالي اللي اتبعتله</span><strong>{formatMoney(supplier.sentCents)}</strong></div>
-        <div className="row-totals"><span>كاش وصل منه</span><strong className="positive">{formatMoney(supplier.receivedCents)}</strong></div>
-        <div className="row-totals"><span>لسه بره (في انتظار الكاش)</span><strong>{formatMoney(supplier.outstandingCents)}</strong></div>
-        <small className="muted-text">أرصدة المحافظ دي رصيد المحفظة نفسه، مش رصيد منسوب للمورد.</small>
-        <div className="simple-list">
-          {supplier.wallets.map((wallet) => <div className="list-row" key={wallet.id}>
-            <div className="transaction-main">
-              <strong>{wallet.name}</strong>
-              <span className="muted-text">اتورد منها للمورد ده {formatMoney(wallet.suppliedCents ?? 0)}</span>
+    {visible.length ? <div className="stack-md">
+      {visible.map((supplier) => {
+        const supplierOps = operations.filter((operation) => operation.supplierId === supplier.supplierId).slice(0, 10);
+        return <article className="mini-card mini-card-static stack-md" key={supplier.supplierId}>
+          <div className="section-heading">
+            <div>
+              <strong>{supplier.supplierName}</strong>
+              <small className="muted-text">{supplier.operations} عملية · آخر عملية {supplier.lastDate || '—'}</small>
             </div>
-            <div className="transaction-meta">
-              <strong>{formatMoney(wallet.balanceCents)}</strong>
-              <small>رصيد المحفظة دلوقتي</small>
-            </div>
-          </div>)}
-        </div>
-        {supplierOps.length > 0 && <details>
-          <summary className="text-button">عمليات التوريد</summary>
-          <div className="transaction-list">
-            {supplierOps.map((operation) => {
-              const settled = operation.status === SUPPLY_STATUS.received;
-              const remainingCents = Math.max(0, operation.remainingCents || 0);
-              const typed = receipts[operation.supplyGroupId];
-              const amountText = typed === undefined ? (remainingCents > 0 ? (remainingCents / 100).toFixed(2) : '') : typed;
-              const receiveCents = safeCents(amountText) ?? 0;
-              const receiveInvalid = receiveCents <= 0 || receiveCents > remainingCents;
-              const stateLabel = SUPPLY_STATUS_LABELS[operation.status] || SUPPLY_STATUS_LABELS.waiting;
-              const iconClass = settled ? 'type-in' : operation.status === SUPPLY_STATUS.partial ? 'type-transfer' : 'type-out';
-              return <article className={`transaction-row supply-op supply-op-${operation.status}`} key={operation.supplyGroupId}>
-                <div className={`transaction-type-icon ${iconClass}`}><ArrowUpRight size={18} /></div>
-                <div className="transaction-main">
-                  <strong>{operation.wallets.map((part) => walletName(part.walletId)).join(' + ')}</strong>
-                  <span className={`supply-state supply-state-${operation.status}`}>{stateLabel}</span>
-                  <small className="muted-text">
-                    {operation.note ? `${operation.note} · ` : ''}
-                    {`وصل ${formatMoney(operation.receivedCents || 0)} من ${formatMoney(operation.amountCents)}`}
-                    {remainingCents > 0 ? ` · فاضل ${formatMoney(remainingCents)}` : ''}
-                  </small>
-                  {settled
-                    ? <span className="supply-settled"><Check size={14} /> تم الاستلام بالكامل</span>
-                    : <div className="supply-receive">
-                      <input inputMode="decimal" value={arabicDigits(amountText)} placeholder="المبلغ اللي وصل"
-                        onChange={(event) => setReceipts((current) => ({ ...current, [operation.supplyGroupId]: arabicDigits(event.target.value) }))} />
-                      <button type="button" className="button button-primary" disabled={busy || receiveInvalid}
-                        onClick={() => { onReceive(operation, receiveCents); setReceipts((current) => { const next = { ...current }; delete next[operation.supplyGroupId]; return next; }); }}>
-                        <Check size={14} /> تم الاستلام
-                      </button>
-                    </div>}
-                </div>
-                <div className="transaction-meta"><strong className="negative">−{formatMoney(operation.amountCents)}</strong><small>{operation.date} · {operation.time}</small></div>
-              </article>;
-            })}
+            <strong className={supplier.outstandingCents > 0 ? 'warning-text' : 'positive'}>{formatMoney(supplier.outstandingCents)}</strong>
           </div>
-        </details>}
-      </article>;
-    }) : <p className="muted-text">لسه مفيش توريد مسجل. اضغط «توريد جديد» وسجّل أول عملية.</p>}
+
+          <div className="mini-card mini-card-static">
+            <div className="split-row"><span>إجمالي اللي اتبعتله</span><strong>{formatMoney(supplier.sentCents)}</strong></div>
+            <div className="split-row"><span>كاش وصل منه</span><strong className="positive">{formatMoney(supplier.receivedCents)}</strong></div>
+            <div className="split-row"><span>لسه بره (في انتظار الكاش)</span><strong>{formatMoney(supplier.outstandingCents)}</strong></div>
+          </div>
+
+          <div className="stack-sm">
+            <p className="section-kicker">المحافظ</p>
+            <small className="muted-text">أرصدة المحافظ دي رصيد المحفظة نفسه، مش رصيد منسوب للمورد.</small>
+            {supplier.wallets.map((wallet) => <div className="mini-card mini-card-static" key={wallet.id}>
+              <div className="split-row">
+                <strong>{wallet.name}</strong>
+                <strong>{formatMoney(wallet.balanceCents)}</strong>
+              </div>
+              <div className="split-row">
+                <small>اتورد منها للمورد ده {formatMoney(wallet.suppliedCents ?? 0)}</small>
+                <small>رصيد المحفظة دلوقتي</small>
+              </div>
+            </div>)}
+          </div>
+
+          {supplierOps.length > 0 && <div className="stack-sm">
+            <details>
+              <summary className="text-button">عمليات التوريد</summary>
+              <div className="stack-sm supply-ops">
+                {supplierOps.map((operation) => {
+                  const settled = operation.status === SUPPLY_STATUS.received;
+                  const remaining = Math.max(0, operation.remainingCents || 0);
+                  const typed = receipts[operation.supplyGroupId];
+                  const amountText = typed === undefined ? (remaining > 0 ? (remaining / 100).toFixed(2) : '') : typed;
+                  const receiveCents = safeCents(amountText) ?? 0;
+                  const receiveInvalid = receiveCents <= 0 || receiveCents > remaining;
+                  const stateLabel = SUPPLY_STATUS_LABELS[operation.status] || SUPPLY_STATUS_LABELS.waiting;
+                  return <div className={`mini-card mini-card-static supply-op supply-op-${operation.status}`} key={operation.supplyGroupId}>
+                    <div className="split-row">
+                      <strong>{operation.wallets.map((part) => walletName(part.walletId)).join(' + ')}</strong>
+                      <span className={`supply-state supply-state-${operation.status}`}>{stateLabel}</span>
+                    </div>
+                    <small className="muted-text">
+                      {operation.note ? `${operation.note} · ` : ''}
+                      {`وصل ${formatMoney(operation.receivedCents || 0)} من ${formatMoney(operation.amountCents)}`}
+                      {remaining > 0 ? ` · فاضل ${formatMoney(remaining)}` : ''}
+                    </small>
+                    <div className="split-row">
+                      <small className="muted-text">{operation.date} · {operation.time}</small>
+                      <strong className="negative">−{formatMoney(operation.amountCents)}</strong>
+                    </div>
+                    {settled
+                      ? <span className="supply-settled"><Check size={14} /> تم الاستلام بالكامل</span>
+                      : <div className="supply-receive">
+                        <input className="supply-input" inputMode="decimal" value={arabicDigits(amountText)} placeholder="المبلغ اللي وصل"
+                          onChange={(event) => setReceipts((current) => ({ ...current, [operation.supplyGroupId]: arabicDigits(event.target.value) }))} />
+                        <button type="button" className="button button-primary" disabled={busy || receiveInvalid}
+                          onClick={() => { onReceive(operation, receiveCents); setReceipts((current) => { const next = { ...current }; delete next[operation.supplyGroupId]; return next; }); }}>
+                          <Check size={14} /> تم الاستلام
+                        </button>
+                      </div>}
+                  </div>;
+                })}
+              </div>
+            </details>
+          </div>}
+        </article>;
+      })}
+    </div> : <p className="muted-text">لسه مفيش توريد مسجل. اضغط «توريد جديد» وسجّل أول عملية.</p>}
   </section>;
 }
 
@@ -2010,9 +2026,9 @@ function HomePage({
       <div className="chart-bars" role="group" aria-label="آخر أسبوعين — دوس على أي يوم تجمعه مع غيره">
         {series.map((day) => {
           const active = pickedDays.includes(day.date);
-          const height = Math.max(4, Math.round((Math.abs(day.profitCents) / peak) * 100));
+          const barPx = Math.max(4, Math.round((Math.abs(day.profitCents) / peak) * 84));
           return <button key={day.date} type="button" aria-pressed={active} title={`${day.date} · ${money(day.profitCents)}`} className={`chart-bar ${active ? 'chart-bar-active' : ''} ${day.profitCents < 0 ? 'chart-bar-negative' : ''}`} onClick={() => toggleDay(day.date)}>
-            <span className="chart-bar-fill" style={{ height: `${height}%` }} />
+            <span className="chart-bar-fill" style={{ height: `${barPx}px` }} />
             <small>{arabicDigits(Number(day.date.slice(8)))}</small>
           </button>;
         })}
