@@ -643,3 +643,16 @@ tfoot th { background: #f8faf9; color: #33434a; font-weight: 700; }
   .report-summary-table th:nth-child(1), .report-summary-table td:nth-child(1) { width: 70%; }
   .report-summary-table th:nth-child(2), .report-summary-table td:nth-child(2) { width: 30%; }
 }
+
+/* التوريد: تلات حالات واضحة — في انتظار الكاش، استلام جزئي، تم الاستلام */
+.supply-op { border-radius: 12px; }
+.supply-op-waiting { background: #fff8f6; border: 1px solid #f6ded9; }
+.supply-op-partial { background: #fffaf0; border: 1px solid #f2e2bd; }
+.supply-op-received { background: #f2fbf5; border: 1px solid #cfeada; }
+.supply-state { display: inline-block; margin-top: 3px; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; }
+.supply-state-waiting { background: #fdeeea; color: #c74840; }
+.supply-state-partial { background: #fdf2da; color: #b87918; }
+.supply-state-received { background: #e3f6ea; color: #16834f; }
+.supply-receive { display: flex; gap: 8px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.supply-receive input { width: 120px; }
+.supply-settled { display: inline-flex; gap: 4px; align-items: center; margin-top: 6px; font-size: 11px; font-weight: 700; color: #16834f; }
