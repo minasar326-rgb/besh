@@ -75,16 +75,21 @@ export function createBackStack({
 
   return {
     /**
-     * بنسجّل الانتقال. لو الانتقال جوّه التطبيق (نافذة اتقفلت أو رجعنا لصفحة أعلى)
-     * بنستهلك خطوة من التاريخ بدل ما نضيف خطوة جديدة، عشان الرجوع ما يفتحش النافذة تاني.
+     * بنسجّل الانتقال. لو الانتقال رجّعنا لنفس الشاشة اللي سجلناها (نافذة اتقفلت،
+     * أو قائمة اتقفلت) بنستهلك خطوة من التاريخ بدل ما نضيف خطوة جديدة.
+     * لكن لو الانتقال بين صفحتين مختلفتين — حتى لو الأعمق أقل — ده تنقل عادي
+     * ومينفعش يستهلك خطوة، وإلا الرجوع كان بيلغي التنقل نفسه.
      */
     record(previousView, nextView) {
-      if (nextView && viewDepth(nextView) < viewDepth(previousView)) {
-        // بنستهلك خطوة المتصفح؛ والـ popstate بعدها هو اللي بيشيل الشاشة من المكدس
+      const last = views[views.length - 1];
+      if (nextView && last && navViewSignature(last) === navViewSignature(nextView)) {
+        // بنستهلك خطوة المتصفح؛ والـ popstate بعدها هو اللي بيرجّع نفس الشاشة
         history.back();
         return 'consumed';
       }
-      views.push(previousView);
+      // القائمة طبقة مؤقتة: لو كانت مفتوحة وانتقلنا لصفحة، بنسجّل الشاشة اللي وراها
+      // عشان الرجوع يرجّع الصفحة نفسها مش يفتح القائمة تاني.
+      views.push(previousView && previousView.menuOpen ? { ...previousView, menuOpen: false } : previousView);
       if (views.length > limit) views.shift();
       rearm();
       return 'pushed';
