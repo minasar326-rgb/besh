@@ -47,6 +47,27 @@ describe('مكدس الرجوع', () => {
     expect(stack.size()).toBe(2);
   });
 
+  it('اختيار صفحة من القائمة بيفضل ماشي حتى لو الصفحة الجديدة أعلى', () => {
+    const { stack, pushes, backs, restored } = setup();
+    const wallets = view('wallets');
+    const menu = view('wallets', { menuOpen: true });
+    stack.record(wallets, menu);
+    stack.record(menu, view('machine'));
+    expect(backs.length).toBe(0);
+    expect(pushes.length).toBe(2);
+    expect(stack.size()).toBe(2);
+    expect(stack.handlePop()).toBe('restored');
+    expect(restored).toEqual(['wallets']);
+  });
+
+  it('من القائمة للرئيسية تنقل عادي مش استهلاك لخطوة', () => {
+    const { stack, backs } = setup();
+    stack.record(view('wallets'), view('wallets', { menuOpen: true }));
+    stack.record(view('wallets', { menuOpen: true }), view('home'));
+    expect(backs.length).toBe(0);
+    expect(stack.size()).toBe(2);
+  });
+
   it('عمق الشاشة بيتحسب صح', () => {
     expect(viewDepth(view('home'))).toBe(0);
     expect(viewDepth(view('wallets'))).toBe(1);
