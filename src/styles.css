@@ -870,3 +870,20 @@ button.hd-row { cursor: pointer; }
 .dark .mobile-nav { background: #162125f2; border-top-color: #2b393d; }
 .dark .mobile-nav button { color: #93a1a6; }
 .dark .mobile-nav .mobile-nav-active { color: #5eead4; }
+
+/* خريطة الشاشات في الرئيسية: كل شاشات التطبيق ظاهرة من أول نظرة. */
+.screen-index { display: grid; gap: 12px; padding: 16px; border: 1px solid #e8edef; border-radius: 16px; background: #fff; }
+.screen-index .section-heading { margin: 0; }
+.screen-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.screen-chip { display: flex; align-items: center; gap: 8px; padding: 11px 12px; border: 1px solid #e2eaea; border-radius: 11px; background: #f7fafa; color: #3f5158; font-size: 11px; font-weight: 700; text-align: right; transition: .15s ease; }
+.screen-chip:hover { border-color: #92c8c0; background: #eef8f6; color: #0f766e; }
+.screen-chip svg { flex: 0 0 auto; color: #0f8b7f; }
+.dark .screen-index { background: #192427; border-color: #2b393d; }
+.dark .screen-chip { background: #202d30; border-color: #2f3f43; color: #c3cfd1; }
+.dark .screen-chip:hover { background: #253438; border-color: #3c6b64; color: #5eead4; }
+@media (max-width: 760px) { .screen-index { padding: 13px; } .screen-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); } .screen-chip { font-size: 10px; padding: 10px; } }
+
+/* رسالة النجاح بالأخضر والتأكيد، والتحذير بس هو اللي يفضل أمبر. */
+.notice-ok { border-color: #bfe6cd; background: #e9f7ee; color: #15834e; }
+.notice-warn { border-color: #f0d99f; background: #fff9e9; color: #6c5522; }
+.dark .notice-ok { background: #16301f; border-color: #2f6b45; color: #9fe0b8; }

@@ -127,6 +127,12 @@ const parseSignedMoneySafe = (value) => {
 const centsToInput = (cents) => (Number.isSafeInteger(cents) ? (cents / 100).toFixed(2) : '');
 /** نفس أرقام باقي الشاشات (عربية-هندية) في الأرقام المعروضة واللي بتتكتب في نافذة التسليم. */
 const arabicDigits = (value) => String(value ?? '').replace(/[0-9]/g, (digit) => String.fromCharCode(0x660 + Number(digit)));
+// تاريخ واحد في التطبيق كله: ١٧/١٢/٢٠٢٦ (يوم/شهر/سنة) بأرقام عربية.
+const formatDay = (iso) => {
+  if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '';
+  const [year, month, day] = iso.split('-');
+  return `${arabicDigits(day)}/${arabicDigits(month)}/${arabicDigits(year)}`;
+};
 const inputToCents = (value) => {
   if (!String(value ?? '').trim()) return null;
   try {
@@ -135,15 +141,34 @@ const inputToCents = (value) => {
     return null;
   }
 };
+// كل شاشات التطبيق في القائمة: مفيش شاشة مدفونة.
 const NAV_ITEMS = [
   { id: 'home', title: 'الرئيسية', icon: Home },
   { id: 'wallets', title: 'المحافظ', icon: Wallet },
   { id: 'machine', title: 'فوري', icon: Banknote },
+  { id: 'deliver', title: 'التسليم', icon: HandCoins },
+  { id: 'sales', title: 'المبيعات', icon: BadgeDollarSign },
+  { id: 'debts', title: 'الشكك', icon: ClipboardList },
   { id: 'suppliers', title: 'المورد', icon: HandCoins },
   { id: 'reports', title: 'التقارير', icon: FileSpreadsheet },
+  { id: 'settings', title: 'الإعدادات', icon: Settings },
 ];
-// شريط الموبايل أربع خانات بس: الرئيسية، المحافظ، فوري، والمزيد (التقارير والإعدادات جواه).
-const MOBILE_NAV_ITEMS = NAV_ITEMS.slice(0, 3);
+// شريط الموبايل: أربع شاشات أساسية + «المزيد» بتفتح باقي الشاشات كلها.
+const MOBILE_NAV_ITEMS = [NAV_ITEMS[0], NAV_ITEMS[1], NAV_ITEMS[2], NAV_ITEMS[4]];
+// خريطة الشاشات اللي بتظهر في الرئيسية عشان أي حد يشوف التطبيق كله من أول نظرة.
+const SCREEN_INDEX = [
+  { id: 'wallets', title: 'المحافظ', icon: Wallet },
+  { id: 'transactions', title: 'العمليات', icon: ArrowLeftRight },
+  { id: 'closing', title: 'التقفيل', icon: Check },
+  { id: 'trash', title: 'السلة والسجل', icon: Trash2 },
+  { id: 'machine', title: 'فوري', icon: Banknote },
+  { id: 'deliver', title: 'التسليم', icon: HandCoins },
+  { id: 'sales', title: 'المبيعات', icon: BadgeDollarSign },
+  { id: 'debts', title: 'الشكك', icon: ClipboardList },
+  { id: 'suppliers', title: 'المورد', icon: HandCoins },
+  { id: 'reports', title: 'التقارير', icon: FileSpreadsheet },
+  { id: 'settings', title: 'الإعدادات', icon: Settings },
+];
 const PAGE_TITLES = { wallet: 'تفاصيل المحفظة', deliver: 'تسليم', settings: 'الإعدادات', homeDetail: 'التفاصيل', suppliers: 'المورد' };
 
 /**
@@ -721,6 +746,36 @@ function App() {
       setBusy(false);
     }
   };
+  // التنقل: الشكك والمبيعات شاشتين جوه صفحة واحدة، فالتبويب بيتحدد مع الصفحة.
+  const goNav = (id) => {
+    if (id === 'debts' || id === 'sales') {
+      setSalesTab(id === 'debts' ? 'debts' : 'sales');
+      setDebtCustomer('');
+      setPage('sales');
+    } else {
+      // المحافظ من القائمة تفتح قائمة المحافظ دايمًا، مش آخر تبويب كان مفتوح.
+      if (id === 'wallets') setWalletTab('list');
+      setPage(id);
+    }
+    setMenuOpen(false);
+  };
+  const navActive = (id) => {
+    if (id === 'debts') return page === 'sales' && salesTab === 'debts';
+    if (id === 'sales') return page === 'sales' && salesTab !== 'debts';
+    if (id === 'wallets') return page === 'wallets' || page === 'wallet';
+    return page === id;
+  };
+  // فتح شاشة من خريطة الرئيسية (بما فيها تبويبات المحافظ).
+  const openScreen = (id) => {
+    if (id === 'transactions' || id === 'closing' || id === 'trash') {
+      setWalletTab(id);
+      setPage('wallets');
+      setMenuOpen(false);
+      return;
+    }
+    goNav(id);
+  };
+
   const showModal = (type, record = null, extra = {}) => {
     setModal({ type, record, ...extra });
     setNotice('');
@@ -1419,6 +1474,8 @@ function App() {
 
   // الحساب المعروض: بيانات وهمية في العرض التجريبي، وحساب Google الحقيقي بره.
   const activeUser = demoMode ? DEMO_USER : user;
+  // رسالة النجاح تبدأ بـ«تم/كسبت/رجعت»… والخطأ بـ«تعذر/اكتب/أدخل». اللون بيتبع المعنى مش الشكل.
+  const noticeIsSuccess = /^(تم|كسبت|رجعت|نزلت|اتلغى|اتشال|رجّعت|حفظت)/.test(notice.trim());
 
   const renderContent = () => {
     switch (page) {
@@ -1502,8 +1559,7 @@ function App() {
         const debtsTab = salesTab === 'debts';
         return <div className="stack-lg">
           <div className="section-heading">
-            <div><span className="section-kicker">قسم مستقل</span><h2>{debtsTab ? 'الشكك' : 'المبيعات'}</h2></div>
-            <button type="button" className="button button-outline" onClick={goBack}><ArrowRight size={16} /> رجوع</button>
+            <div><span className="section-kicker">المبيعات والشكك</span><h2>{debtsTab ? 'الشكك' : 'المبيعات'}</h2></div>
           </div>
           <div className="segmented period-filter period-filter-two" role="tablist" aria-label="المبيعات والشكك">
             <button type="button" role="tab" aria-selected={!debtsTab} className={!debtsTab ? 'segmented-active' : ''} onClick={() => { setSalesTab('sales'); setDebtCustomer(''); }}>المبيعات</button>
@@ -1579,6 +1635,7 @@ function App() {
         onOpenSales={() => { setSalesTab('sales'); setDebtCustomer(''); setPage('sales'); }}
         onOpenSupply={() => { setSupplyFormSignal((value) => value + 1); setPage('suppliers'); }}
         onOpenWalletRow={(id) => openWallet(id)}
+        onOpenScreen={openScreen}
       />;
     }
   };
@@ -1594,8 +1651,8 @@ function App() {
         <nav className="side-nav">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            return <button key={item.id} className={`nav-item ${page === item.id ? 'nav-active' : ''}`} onClick={() => { setPage(item.id); setMenuOpen(false); }}>
-              <Icon size={19} /><span>{item.title}</span>{item.id === 'wallets' && (rawData.transactions.filter((tx) => tx.deletedAt).length + rawData.dailyClosings.filter((record) => record.archivedAt).length) > 0 && <span className="nav-count">{rawData.transactions.filter((tx) => tx.deletedAt).length + rawData.dailyClosings.filter((record) => record.archivedAt).length}</span>}
+            return <button key={item.id} className={`nav-item ${navActive(item.id) ? 'nav-active' : ''}`} onClick={() => goNav(item.id)}>
+              <Icon size={19} /><span>{item.title}</span>
             </button>;
           })}
         </nav>
@@ -1624,16 +1681,16 @@ function App() {
           <p>كل الأرقام هنا <b>بيانات وهمية</b> للتجربة — مفيش أي حساب أو بيانات حقيقية.</p>
           <button type="button" className="button button-outline demo-banner-exit" onClick={exitDemo}><LogOut size={15} /> تسجيل الدخول</button>
         </div>}
-        {notice && <div className="notice" role="status"><CircleAlert size={18} /><span>{notice}</span><button aria-label="إغلاق التنبيه" onClick={() => setNotice('')}><X size={17} /></button></div>}
+        {notice && <div className={`notice ${noticeIsSuccess ? 'notice-ok' : 'notice-warn'}`} role="status">{noticeIsSuccess ? <Check size={18} /> : <CircleAlert size={18} />}<span>{notice}</span><button aria-label="إغلاق التنبيه" onClick={() => setNotice('')}><X size={17} /></button></div>}
         {updateAvailable && <UpdatePrompt onApply={applyUpdate} />}
         <main className="page-content">{renderContent()}</main>
       </div>
       <nav className="mobile-nav" aria-label="التنقل الرئيسي">
         {MOBILE_NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          return <button key={item.id} className={page === item.id ? 'mobile-nav-active' : ''} onClick={() => setPage(item.id)}><Icon size={19} /><span>{item.title}</span></button>;
+          return <button key={item.id} className={navActive(item.id) ? 'mobile-nav-active' : ''} onClick={() => goNav(item.id)}><Icon size={19} /><span>{item.title}</span></button>;
         })}
-        <button onClick={() => setMenuOpen(true)}><Menu size={19} /><span>المزيد</span></button>
+        <button className={menuOpen ? 'mobile-nav-active' : ''} onClick={() => setMenuOpen(true)}><Menu size={19} /><span>المزيد</span></button>
       </nav>
       {menuOpen && <button className="scrim" aria-label="إغلاق القائمة" onClick={() => setMenuOpen(false)} />}
       {modal &&       <Modal
@@ -2019,8 +2076,8 @@ function DeliverPage({ wallets, transactions, selectedDate, busy, onBack, onDeli
 
   return <div className="stack-lg deliver-page">
     <div className="section-heading">
-      <div><h2>تسليم</h2></div>
-      <div className="button-row"><button className="button button-outline" onClick={onBack}><ArrowRight size={16} /> رجوع</button></div>
+      <div><span className="section-kicker">تسليم العملاء</span><h2>تسليم</h2></div>
+
     </div>
 
     {!walletId && <div className="pick-grid">
@@ -2172,7 +2229,7 @@ function HomePage({
   selectedDate, setSelectedDate, period, setPeriod, summary, profitEvents, series, backup,
   cash, walletPositions = [],
   onDeliver, onReceipt, onCharge, onOpenWallets, onOpenMachine, onOpenDrawer,
-  onOpenDetail, onOpenSettings, onOpenSales, onOpenWalletRow, onOpenSupply,
+  onOpenDetail, onOpenSettings, onOpenSales, onOpenWalletRow, onOpenSupply, onOpenScreen,
 }) {
   const money = (cents) => formatMoney(cents);
   const amount = (cents) => formatMoney(cents).replace(' ج.م', '');
@@ -2201,6 +2258,7 @@ function HomePage({
         <span className="home-action-icon"><Send size={20} /></span><strong>شحن فوري</strong>
       </button>
     </section>
+
 
     <div className="segmented period-filter" role="tablist" aria-label="فترة الأرقام">
       {[['day', 'النهارده'], ['week', 'الأسبوع'], ['month', 'الشهر']].map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={period === id} className={period === id ? 'segmented-active' : ''} onClick={() => setPeriod(id)}>{label}</button>)}
@@ -2245,6 +2303,16 @@ function HomePage({
         </div>
       </section>
 
+    {onOpenScreen && <section className="screen-index">
+      <div className="section-heading"><div><span className="section-kicker">كل الشاشات</span><h2>وصول سريع</h2></div></div>
+      <div className="screen-chips">
+        {SCREEN_INDEX.map((item) => {
+          const Icon = item.icon;
+          return <button key={item.id} type="button" className="screen-chip" onClick={() => onOpenScreen(item.id)}><Icon size={17} /><span>{item.title}</span></button>;
+        })}
+      </div>
+    </section>}
+
       <div className="hd-cash-row">
         <button type="button" className="hd-cash hd-cash-in" onClick={() => onOpenDetail('cashIn')}>
           <span className="hd-cash-ic"><ArrowDownLeft size={16} /></span>
@@ -2260,7 +2328,7 @@ function HomePage({
 
       {(cash.cashIn.length > 0 || cash.cashOut.length > 0) && <div className="hd-list">
         {[...cash.cashIn.slice(0, 2).map((row) => ({ ...row, direction: 'in' })), ...cash.cashOut.slice(0, 2).map((row) => ({ ...row, direction: 'out' }))].map((row) => <div className="hd-row" key={`${row.direction}-${row.id}`}>
-          <div className="hd-row-t"><strong>{row.name}</strong><small>{row.direction === 'in' ? 'إدالك كاش وحوّلت من المحفظة' : 'حوّل لك وسلّمته كاش'} · {row.date}</small></div>
+          <div className="hd-row-t"><strong>{row.name}</strong><small>{row.direction === 'in' ? 'إدالك كاش وحوّلت من المحفظة' : 'حوّل لك وسلّمته كاش'} · {formatDay(row.date)}</small></div>
           <span className={`hd-row-val ${row.direction === 'in' ? 'hd-pos' : 'hd-neg'}`}>{row.direction === 'in' ? '+' : '−'}{amount(row.amountCents)}</span>
         </div>)}
       </div>}
@@ -2319,7 +2387,7 @@ function HomePage({
 
       <div className="hd-sec"><span className="hd-sec-ic"><TrendingUp size={14} /></span><h3>آخر المكاسب</h3><span className="hd-sec-sp" /><button type="button" className="hd-link" onClick={() => onOpenDetail('profits')}>عرض الكل</button></div>
       {profitEvents.length ? <div className="hd-list">{profitEvents.slice(0, 5).map((event) => <div className="hd-row" key={event.id}>
-        <div className="hd-row-t"><strong>{profitEventLabel(event, formatMoney)}</strong><small>{event.date}{event.time ? ` · ${event.time}` : ''}</small></div>
+        <div className="hd-row-t"><strong>{profitEventLabel(event, formatMoney)}</strong><small>{formatDay(event.date)}{event.time ? ` · ${event.time}` : ''}</small></div>
         <span className="hd-row-val hd-pos">+{amount(event.profitCents)}</span>
       </div>)}</div> : <p className="muted-text">مفيش مكاسب في الفترة دي.</p>}
     </div>
@@ -2355,7 +2423,7 @@ function HomeDetailPage({ kind, summary, profitEvents, cash, onBack }) {
     if (kind === 'cashIn' || kind === 'cashOut') {
       const rows = kind === 'cashIn' ? cash.cashIn : cash.cashOut;
       return rows.map((row) => <div className="list-row" key={row.id}>
-        <div><strong>{row.name}</strong><small>{kind === 'cashIn' ? 'دفع كاش وحوّلت من المحفظة' : 'حوّل لك وسلّمته كاش'} · {walletName(row.walletId)} · {row.date} {row.time}</small></div>
+        <div><strong>{row.name}</strong><small>{kind === 'cashIn' ? 'دفع كاش وحوّلت من المحفظة' : 'حوّل لك وسلّمته كاش'} · {walletName(row.walletId)} · {formatDay(row.date)} {row.time}</small></div>
         <div className="row-totals"><strong className={kind === 'cashIn' ? 'positive' : 'negative'}>{kind === 'cashIn' ? '+' : '−'}{money(row.amountCents)}</strong><small>مكسب {money(row.profitCents)}</small></div>
       </div>);
     }
@@ -2372,7 +2440,7 @@ function HomeDetailPage({ kind, summary, profitEvents, cash, onBack }) {
       </div>);
     }
     return profitEvents.map((event) => <div className="list-row" key={event.id}>
-      <div><strong>{profitEventLabel(event, formatMoney)}</strong><small>{event.date}{event.time ? ` · ${event.time}` : ''}</small></div>
+      <div><strong>{profitEventLabel(event, formatMoney)}</strong><small>{formatDay(event.date)}{event.time ? ` · ${event.time}` : ''}</small></div>
       <strong className="positive">+{money(event.profitCents)}</strong>
     </div>);
   };
@@ -2387,7 +2455,7 @@ function HomeDetailPage({ kind, summary, profitEvents, cash, onBack }) {
   const list = rows();
   return <div className="stack-lg">
     <div className="section-heading">
-      <div><h2>{titles[kind]}</h2><small className="muted-text">{summary.from === summary.to ? summary.from : `${summary.from} ← ${summary.to}`}</small></div>
+      <div><h2>{titles[kind]}</h2><small className="muted-text">{summary.from === summary.to ? formatDay(summary.from) : `${formatDay(summary.from)} ← ${formatDay(summary.to)}`}</small></div>
       <button className="button button-outline" onClick={onBack}><ArrowRight size={16} /> رجوع</button>
     </div>
     <section className="profit-card"><span>الإجمالي</span><strong>{money(total)}</strong></section>
@@ -2402,7 +2470,7 @@ function SalesPage({
   const tabs = [['day', 'النهارده'], ['week', 'الأسبوع'], ['month', 'الشهر'], ['custom', 'مخصص']];
   return <div className="stack-lg">
     <div className="section-heading">
-      <small className="muted-text">{summary.from === summary.to ? summary.from : `${summary.from} ← ${summary.to}`}</small>
+      <small className="muted-text">{summary.from === summary.to ? formatDay(summary.from) : `${formatDay(summary.from)} ← ${formatDay(summary.to)}`}</small>
       <button type="button" className="button button-primary" onClick={onNew}><Plus size={16} /> بيع جديد</button>
     </div>
 
@@ -2425,7 +2493,7 @@ function SalesPage({
     {summary.sales.length ? <div className="simple-list">{summary.sales.map((sale) => <div className="list-row sale-row" key={sale.id}>
       <div>
         <strong>{sale.item || 'بيع'}{sale.customer ? ` — ${sale.customer}` : ''}</strong>
-        <small>{SALE_PAYMENT_LABELS[sale.paymentKind] || 'كاش'} · {sale.date} {sale.time} · ربح {money(sale.profitCents)}</small>
+        <small>{SALE_PAYMENT_LABELS[sale.paymentKind] || 'كاش'} · {formatDay(sale.date)} {sale.time} · ربح {money(sale.profitCents)}</small>
       </div>
       <div className="row-totals"><strong>{money(sale.amountCents)}</strong></div>
       <div className="card-actions">
@@ -2437,7 +2505,7 @@ function SalesPage({
     {summary.events.length > 0 && <>
       <div className="section-heading"><div><h3>مكسب الفترة</h3></div><small className="muted-text">بيع كاش {money(summary.saleProfitCents)} · سداد {money(summary.collectionProfitCents)}</small></div>
       <div className="simple-list">{summary.events.slice(0, 10).map((event) => <div className="list-row" key={event.id}>
-        <div><strong>{event.kind === 'sale' ? `مكسب بيع${event.customer && event.customer !== 'عميل بدون اسم' ? ` لـ${event.customer}` : ''}` : `مكسب سداد من ${event.customer}`}</strong><small>{event.date} {event.time}</small></div>
+        <div><strong>{event.kind === 'sale' ? `مكسب بيع${event.customer && event.customer !== 'عميل بدون اسم' ? ` لـ${event.customer}` : ''}` : `مكسب سداد من ${event.customer}`}</strong><small>{formatDay(event.date)} {event.time}</small></div>
         <strong className="positive">+{money(event.profitCents)}</strong>
       </div>)}</div>
     </>}
@@ -2463,7 +2531,7 @@ function DebtsPage({
         <div className="mini-card mini-card-static"><span>الباقي</span><strong className="negative">{money(statement.owedCents)}</strong></div>
       </div>
       {statement.rows.length ? <div className="simple-list">{statement.rows.map((row) => <div className="list-row" key={row.id}>
-        <div><strong>{row.kind === 'charge' ? row.label : row.label}</strong><small>{row.date} {row.time}{row.note ? ` · ${row.note}` : ''}</small></div>
+        <div><strong>{row.kind === 'charge' ? row.label : row.label}</strong><small>{formatDay(row.date)} {row.time}{row.note ? ` · ${row.note}` : ''}</small></div>
         <div className="row-totals"><strong className={row.kind === 'charge' ? 'negative' : 'positive'}>{row.kind === 'charge' ? '+' : '−'}{money(row.amountCents)}</strong><small>الباقي {money(row.balanceCents)}</small></div>
         {row.kind === 'payment'
           ? <button type="button" className="button button-quiet" onClick={() => onCancelPayment(row)}><Trash2 size={15} /></button>
@@ -2729,7 +2797,7 @@ function TransactionList({ transactions, wallets, onEdit, onDelete, showActions 
       {transfer || !onOpenWallet
         ? <div className="transaction-wallet">{walletDescription}</div>
         : <div className="transaction-wallet"><button type="button" className="wallet-link" onClick={() => onOpenWallet(tx.walletId)}>{walletName(tx.walletId)}</button></div>}
-      <div className="transaction-meta"><strong className={transfer ? '' : incoming ? 'positive' : 'negative'}>{incoming ? '+' : transfer ? '' : '−'}{formatMoney(tx.amountCents)}</strong><small>{tx.date} · {tx.time}</small></div>
+      <div className="transaction-meta"><strong className={transfer ? '' : incoming ? 'positive' : 'negative'}>{incoming ? '+' : transfer ? '' : '−'}{formatMoney(tx.amountCents)}</strong><small>{formatDay(tx.date)} · {tx.time}</small></div>
       {showActions && <div className="row-actions"><button className="icon-button" title="تعديل" onClick={() => onEdit(tx)}><Settings size={16} /></button><button className="icon-button danger-icon" title="إخفاء العملية" onClick={() => window.confirm('سيتم إخفاء العملية وإعادة احتساب الرصيد. متابعة؟') && onDelete(tx)}><Trash2 size={16} /></button></div>}
     </article>;
   })}</div>;
@@ -2770,7 +2838,7 @@ function CardsPage({ cards, cardTransactions, balanceForCard, cardDay, selectedD
       return <article className="transaction-row" key={tx.id}>
         <div className={`transaction-type-icon ${feed ? 'type-in' : 'type-out'}`}>{feed ? <RefreshCw size={18} /> : <Send size={18} />}</div>
         <div className="transaction-main"><strong>{cards.find((card) => card.id === tx.cardId)?.name || 'كارت غير نشط'}</strong><span>{entryLabel}{entryNote}</span></div>
-        <div className="transaction-meta"><strong className={feed ? 'positive' : 'negative'}>{feed ? '+' : '−'}{formatMoney(tx.amountCents)}</strong><small>{tx.date} · {tx.time}</small></div>
+        <div className="transaction-meta"><strong className={feed ? 'positive' : 'negative'}>{feed ? '+' : '−'}{formatMoney(tx.amountCents)}</strong><small>{formatDay(tx.date)} · {tx.time}</small></div>
         <div className="row-actions"><button className="icon-button" title="تعديل الحركة" onClick={() => onEditWithdrawal(tx)}><Settings size={16} /></button><button className="icon-button danger-icon" title="إخفاء الحركة" onClick={() => onDeleteWithdrawal(tx)}><Trash2 size={16} /></button></div>
       </article>;
     })}</div> : <p className="muted-text">لم يتم تسجيل حركات على المكنة بعد.</p>}
@@ -2860,7 +2928,7 @@ function ReportsPage({ transactions, wallets, cards, cardTransactions, search, s
     <div className="section-heading"><div><h2>تفاصيل العمليات</h2></div></div>
     <TransactionList transactions={selectedTransactions} wallets={wallets} tableMode onOpenWallet={onOpenWallet} />
     <div className="section-heading"><div><h2>سحوبات الكروت</h2></div></div>
-    {selectedCardTransactions.length ? <div className="transaction-list">{selectedCardTransactions.map((tx) => <article className="transaction-row" key={tx.id}><div className={`transaction-type-icon ${isMachineFeed(tx) ? 'type-in' : 'type-out'}`}>{isMachineFeed(tx) ? <RefreshCw size={18} /> : <ArrowUpRight size={18} />}</div><div className="transaction-main"><strong>{cards.find((card) => card.id === tx.cardId)?.name || 'كارت مؤرشف'}</strong><span>{isMachineFeed(tx) ? 'تغذية مكنة' : 'شحن مكنة'}{tx.note ? ` • ${tx.note}` : ''}</span></div><div className="transaction-meta"><strong className={isMachineFeed(tx) ? 'positive' : 'negative'}>{isMachineFeed(tx) ? '+' : '−'}{formatMoney(tx.amountCents)}</strong><small>{tx.date} · {tx.time}</small></div></article>)}</div> : <p className="muted-text">لا توجد حركات مكنة مطابقة للفلاتر.</p>}
+    {selectedCardTransactions.length ? <div className="transaction-list">{selectedCardTransactions.map((tx) => <article className="transaction-row" key={tx.id}><div className={`transaction-type-icon ${isMachineFeed(tx) ? 'type-in' : 'type-out'}`}>{isMachineFeed(tx) ? <RefreshCw size={18} /> : <ArrowUpRight size={18} />}</div><div className="transaction-main"><strong>{cards.find((card) => card.id === tx.cardId)?.name || 'كارت مؤرشف'}</strong><span>{isMachineFeed(tx) ? 'تغذية مكنة' : 'شحن مكنة'}{tx.note ? ` • ${tx.note}` : ''}</span></div><div className="transaction-meta"><strong className={isMachineFeed(tx) ? 'positive' : 'negative'}>{isMachineFeed(tx) ? '+' : '−'}{formatMoney(tx.amountCents)}</strong><small>{formatDay(tx.date)} · {tx.time}</small></div></article>)}</div> : <p className="muted-text">لا توجد حركات مكنة مطابقة للفلاتر.</p>}
     </> : <YearlyReport report={yearly} year={year} onYearChange={setYear} />}
   </div>;
 }
@@ -3019,13 +3087,13 @@ function TrashPage({ data, wallets, onRestore, onRestoreArchived, onRestoreAllAr
   const auditLogs = [...data.auditLogs].sort((a, b) => timestampMillis(b.changedAt) - timestampMillis(a.changedAt));
   const collectionTitles = { wallets: 'محفظة', transactions: 'عملية', cards: 'كارت', cardTransactions: 'سحب كارت', dailyClosings: 'تقفيل محفظة', cardClosings: 'تقفيل كارت', walletOpenings: 'رصيد بداية محفظة', cardOpenings: 'رصيد بداية كارت' };
   return <div className="stack-lg"><div className="section-heading"><div><span className="section-kicker">استرجاع آمن</span><h2>سلة المحذوفات</h2></div></div>
-    {deleted.length ? <div className="simple-list">{deleted.map(({ collectionName, title, record }) => <div className="list-row" key={`${collectionName}-${record.id}`}><div><strong>{record.name || record.counterparty || record.note || title}</strong><small>{title} {record.date ? `• ${record.date}` : ''} {record.amountCents ? `• ${formatMoney(record.amountCents)}` : ''}</small></div><button className="button button-outline" onClick={() => onRestore(collectionName, record)}>استرجاع</button></div>)}</div> : <EmptyState title="السلة فارغة" text="العمليات المخفية ستظهر هنا ويمكن استرجاعها." />}
+    {deleted.length ? <div className="simple-list">{deleted.map(({ collectionName, title, record }) => <div className="list-row" key={`${collectionName}-${record.id}`}><div><strong>{record.name || record.counterparty || record.note || title}</strong><small>{title} {record.date ? `• ${formatDay(record.date)}` : ''} {record.amountCents ? `• ${formatMoney(record.amountCents)}` : ''}</small></div><button className="button button-outline" onClick={() => onRestore(collectionName, record)}>استرجاع</button></div>)}</div> : <EmptyState title="السلة فارغة" text="العمليات المخفية ستظهر هنا ويمكن استرجاعها." />}
     <section>
       <div className="section-heading"><div><span className="section-kicker">من تصفير بيانات التجربة</span><h2>الأرشيف</h2><small className="muted-text">{arabicDigits(archived.length)} سجل مؤرشف</small></div>
         {archived.length > 0 && <button type="button" className="button button-outline" onClick={onRestoreAllArchived}><Undo2 size={16} /> استرجاع الكل</button>}
       </div>
       {archived.length ? <div className="simple-list">{archived.slice(0, 200).map(({ collectionName, title, record }) => <div className="list-row" key={`archived-${collectionName}-${record.id}`}>
-        <div><strong>{archivedLabel(record)}</strong><small>{title}{record.date ? ` • ${record.date}` : ''}{record.amountCents ? ` • ${formatMoney(record.amountCents)}` : ''}</small></div>
+        <div><strong>{archivedLabel(record)}</strong><small>{title}{record.date ? ` • ${formatDay(record.date)}` : ''}{record.amountCents ? ` • ${formatMoney(record.amountCents)}` : ''}</small></div>
         <button className="button button-outline" onClick={() => onRestoreArchived(collectionName, record)}>استرجاع</button>
       </div>)}</div> : <p className="muted-text">مفيش حاجة مؤرشفة. لما تعمل «تصفير بيانات التجربة» كل الحركات بتتحول هنا.</p>}
     </section>
@@ -3035,9 +3103,15 @@ function TrashPage({ data, wallets, onRestore, onRestoreArchived, onRestoreAllAr
   </div>;
 }
 
+function formatMoment(date) {
+  const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return `${formatDay(iso)} · ${time}`;
+}
+
 function formatBackupMoment(millis) {
   if (!Number.isSafeInteger(millis)) return 'وقت غير متاح';
-  return new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(millis));
+  return formatMoment(new Date(millis));
 }
 
 function timestampMillis(timestamp) {
@@ -3047,7 +3121,7 @@ function timestampMillis(timestamp) {
 }
 
 function formatTimestamp(timestamp) {
-  if (timestamp?.toDate) return new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp.toDate());
+  if (timestamp?.toDate) return formatMoment(timestamp.toDate());
   return 'وقت غير متاح';
 }
 
