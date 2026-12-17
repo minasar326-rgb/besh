@@ -865,3 +865,8 @@ button.hd-row { cursor: pointer; }
 
 /* تاريخ اليوم في الهيدر: ١١px مع خط Cairo بيتقصّ من فوق، فبنكبّره لحد ما يرسم كامل. */
 .eyebrow { font-size: 13px; line-height: 1.6; }
+
+/* الوضع الليلي: شريط التنقل السفلي كان بيفضل أبيض على خلفية غامقة. */
+.dark .mobile-nav { background: #162125f2; border-top-color: #2b393d; }
+.dark .mobile-nav button { color: #93a1a6; }
+.dark .mobile-nav .mobile-nav-active { color: #5eead4; }
