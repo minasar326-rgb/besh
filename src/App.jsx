@@ -569,12 +569,19 @@ function App() {
     days: 14,
   });
   const homeCash = cashFlow({ transactions: activeTransactions, date: selectedDate, period: homePeriod });
+  // كل صف في الرئيسية بيوري رصيد آخر اليوم — نفس الرقم اللي بيتجمّع في «المحافظ» فوق،
+  // فرصيد المحافظ في الكارت بيساوي مجموع الصفوف بالظبط. رصيد بداية اليوم بيفضل سطر صغير.
   const walletPositions = walletCashPositions({
     wallets: activeWallets,
     transactions: activeTransactions,
     balanceOf: (wallet) => balanceForWallet(wallet),
     date: selectedDate,
     period: homePeriod,
+  }).map((row) => {
+    const wallet = activeWallets.find((item) => item.id === row.id);
+    const day = wallet ? walletDay(wallet) : null;
+    const closingCents = day ? day.expectedBalanceCents : row.balanceCents;
+    return { ...row, closingCents, leftCents: closingCents - row.pendingCents };
   });
   const homeProfitEvents = profitEvents({
     transactions: activeTransactions,
@@ -2341,8 +2348,8 @@ function HomePage({
             <span className="hd-row-ic"><Wallet size={16} /></span>
             <span className="hd-row-t"><strong>{row.name}</strong><small>اتسلّم منها {arabicDigits(row.deliveredCount)} · {amount(row.deliveredCents)}</small></span>
             <span className="hd-row-end">
-              <strong className="hd-row-val">{amount(row.balanceCents)}</strong>
-              <small>فاضل بعد اللي لسه ما استلموش {amount(row.leftCents)}</small>
+              <strong className="hd-row-val">{amount(row.closingCents)}</strong>
+              <small>بداية اليوم {amount(row.balanceCents)} · فاضل بعد اللي لسه ما استلموش {amount(row.leftCents)}</small>
             </span>
           </button>)}
         </div>
