@@ -833,3 +833,35 @@ button.hd-row { cursor: pointer; }
   .hd-plot { height: 180px; }
   .hd-tot strong { font-size: 16px; }
 }
+
+/* ===== العرض التجريبي ===== */
+.demo-banner { position: sticky; z-index: 9; top: 80px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 11px clamp(18px, 4vw, 54px); border-bottom: 1px solid #f0d99f; background: #fff9e9; color: #6c5522; font-size: 11px; line-height: 1.8; }
+.demo-banner p { margin: 0; flex: 1 1 240px; }
+.demo-badge { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 99px; background: #d97706; color: #fff; font-size: 10px; font-weight: 700; white-space: nowrap; }
+.demo-banner-exit { flex: 0 0 auto; }
+.auth-divider { display: flex; align-items: center; gap: 10px; margin: 16px 0 12px; color: #9aa7ac; font-size: 10px; font-weight: 700; }
+.auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: #e6eeee; }
+.demo-entry { margin-bottom: 2px; }
+.privacy-note.demo-note { margin-top: 10px; color: #8a6d1f; }
+.sync-demo { background: #e7f4f2; color: #0f766e; }
+.dark .demo-banner { background: #2a2417; border-bottom-color: #4a3d1e; color: #f0d99f; }
+.dark .auth-divider::before, .dark .auth-divider::after { background: #26343a; }
+.dark .privacy-note.demo-note { color: #d8b45a; }
+.dark .demo-badge { background: #b45309; }
+@media (max-width: 760px) { .demo-banner { top: 68px; padding: 10px 15px; font-size: 10px; } .demo-banner-exit { width: 100%; } }
+
+/* ===== ضبط الموبايل: عنوان أعلى مقروء، شريط العرض مضغوط، وأزرار الكارت مرتّبة ===== */
+@media (max-width: 760px) {
+  .eyebrow { font-size: 11px; line-height: 1.7; color: #7b888e; }
+  .topbar { min-height: 70px; }
+  .demo-banner { top: 70px; padding: 9px 14px; gap: 7px 9px; font-size: 10px; }
+  .demo-banner p { flex: 1 1 140px; font-size: 10px; line-height: 1.65; }
+  .demo-banner-exit { width: auto; min-height: 34px; padding: 6px 11px; font-size: 10px; }
+  .demo-badge { padding: 2px 8px; font-size: 9px; }
+  .card-actions-wrap { gap: 4px; }
+  .card-actions-wrap .button { padding: 6px 8px; font-size: 9px; }
+  .card-actions-wrap .icon-button { width: 34px; height: 34px; margin-right: 0; }
+}
+
+/* تاريخ اليوم في الهيدر: ١١px مع خط Cairo بيتقصّ من فوق، فبنكبّره لحد ما يرسم كامل. */
+.eyebrow { font-size: 13px; line-height: 1.6; }

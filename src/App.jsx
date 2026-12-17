@@ -43,6 +43,7 @@ import { SUPPLY_STATUS, SUPPLY_STATUS_LABELS, addSupplyReceipt, buildSupplyTrans
 import { movementLabel, walletDetail } from './lib/walletDetail';
 import { REPORT_COLUMNS, dailyReport, indexLine } from './lib/dailyReport';
 import { AR_MONTHS, yearlyReport } from './lib/yearlyReport';
+import { DEMO_STORAGE_KEY, DEMO_USER, buildDemoData } from './lib/demoData';
 
 const today = () => {
   const date = new Date();
@@ -163,13 +164,26 @@ function useCloseOnBack(active, onClose) {
   }, [active]);
 }
 
+/** علامة العرض التجريبي: بتفضل مع إعادة تحميل الصفحة، وبتنتهي مع الجلسة. */
+const readDemoFlag = () => {
+  try {
+    return sessionStorage.getItem(DEMO_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
+const EMPTY_DATA = {
+  wallets: [], transactions: [], cards: [], cardTransactions: [], walletOpenings: [],
+  cardOpenings: [], dailyClosings: [], cardClosings: [], auditLogs: [],
+};
+
 function App() {
   const [user, setUser] = useState(null);
+  // وضع العرض التجريبي: بيانات وهمية في الذاكرة فقط، من غير أي اتصال بـ Firestore.
+  const [demoMode, setDemoMode] = useState(readDemoFlag);
   const [authReady, setAuthReady] = useState(!firebaseConfigured);
-  const [rawData, setRawData] = useState({
-    wallets: [], transactions: [], cards: [], cardTransactions: [], walletOpenings: [],
-    cardOpenings: [], dailyClosings: [], cardClosings: [], auditLogs: [],
-  });
+  const [rawData, setRawData] = useState(() => (readDemoFlag() ? buildDemoData(today()) : EMPTY_DATA));
   // الأرقام بتتحسب من السجلات الظاهرة بس: المحذوف والمؤرشف (تصفير بيانات التجربة) مش داخلين.
   const data = useMemo(() => ({
     wallets: visibleRecords(rawData.wallets),
@@ -335,10 +349,10 @@ function App() {
 
   // مدخل احتياطي في تاريخ المتصفح، عشان أول رجوع على الرئيسية ميلاقيش نفسه بيقفل التطبيق
   useEffect(() => {
-    if (!user || navArmedRef.current) return;
+    if ((!user && !demoMode) || navArmedRef.current) return;
     navArmedRef.current = true;
     window.history.pushState({ masareefNav: 'root' }, '');
-  }, [user]);
+  }, [user, demoMode]);
 
   // كل انتقال جوه التطبيق: بنحفظ الشاشة اللي كنا فيها ونضيف خطوة في التاريخ
   useEffect(() => {
@@ -382,6 +396,10 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (demoMode) {
+      setSyncState('demo');
+      return undefined;
+    }
     if (!user) {
       setSyncState('offline');
       return undefined;
@@ -410,9 +428,10 @@ function App() {
       cancelled = true;
       unsubscribe?.();
     };
-  }, [user]);
+  }, [user, demoMode]);
 
   useEffect(() => {
+    if (demoMode) return undefined;
     const online = () => setSyncState((current) => current === 'pending-offline' ? 'pending' : current === 'offline' ? 'syncing' : current);
     const offline = () => setSyncState((current) => current === 'pending' || current === 'pending-offline' ? 'pending-offline' : 'offline');
     window.addEventListener('online', online);
@@ -652,7 +671,40 @@ function App() {
     setNotice(`«${transaction.counterparty || 'التحويل'}» رجع لقايمة التسليم.`);
   });
 
+  // كتابة في وضع العرض: بتعدّل الحالة المحلية بس — مفيش Firestore ولا حساب حقيقي.
+  const demoWrite = (collectionName, id, fields, previous) => {
+    const recordId = id || `demo-new-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    setRawData((current) => {
+      const list = current[collectionName] || [];
+      const exists = list.some((record) => record.id === recordId) || Boolean(previous);
+      return {
+        ...current,
+        [collectionName]: exists
+          ? list.map((record) => (record.id === recordId ? { ...record, ...fields } : record))
+          : [...list, { ...fields, id: recordId }],
+      };
+    });
+    return recordId;
+  };
+
+  // أرشفة/استرجاع جماعي: نفس السلوك محليًا في وضع العرض.
+  const markRecords = async (targets, fields, action) => {
+    if (demoMode) {
+      const keys = new Set(targets.map((target) => `${target.collectionName}:${target.id}`));
+      setRawData((current) => Object.fromEntries(Object.entries(current).map(([name, list]) => [
+        name,
+        Array.isArray(list)
+          ? list.map((record) => (keys.has(`${name}:${record.id}`) ? { ...record, ...fields } : record))
+          : list,
+      ])));
+      return targets.length;
+    }
+    const { markRecords: mark } = await import('./lib/firestoreData');
+    return mark(user.uid, targets, fields, deviceId(), action);
+  };
+
   const save = async (collectionName, id, fields, previous) => {
+    if (demoMode) return demoWrite(collectionName, id, fields, previous);
     if (!user) throw new Error('يجب تسجيل الدخول أولاً.');
     const { saveRecord } = await import('./lib/firestoreData');
     await saveRecord(user.uid, collectionName, id, fields, previous, deviceId(), (error) => {
@@ -675,8 +727,32 @@ function App() {
   };
   const closeModal = () => setModal(null);
 
+  // دخول وخروج العرض التجريبي — مالوش علاقة بتسجيل الدخول الحقيقي.
+  const startDemo = () => {
+    try {
+      sessionStorage.setItem(DEMO_STORAGE_KEY, '1');
+    } catch { /* التخزين مقفول: العرض بيفضل شغال في الذاكرة */ }
+    setRawData(buildDemoData(today()));
+    setDemoMode(true);
+    setPage('home');
+    setWalletDetailId(null);
+    setModal(null);
+    setNotice('');
+  };
+  const exitDemo = () => {
+    try {
+      sessionStorage.removeItem(DEMO_STORAGE_KEY);
+    } catch { /* تجاهل */ }
+    setDemoMode(false);
+    setRawData(EMPTY_DATA);
+    setPage('home');
+    setWalletDetailId(null);
+    setModal(null);
+    setNotice('');
+  };
+
   const handleModalSave = async (form) => {
-    if (!user) return;
+    if (!user && !demoMode) return;
     await withBusy(async () => {
       const { type, record, date = selectedDate } = modal;
       if (type === 'wallet') {
@@ -1095,9 +1171,8 @@ function App() {
     await save('dailyClosings', ARCHIVE_ACCOUNT_ID, archiveRecordFields({
       date: today(), snapshot, recordCount: targets.length, resetDrawerRecordId: drawerId,
     }), archiveRecord(rawData.dailyClosings));
-    const { markRecords } = await import('./lib/firestoreData');
     const archivedCount = await markRecords(
-      user.uid, targets, { archivedAt: new Date().toISOString() }, deviceId(), 'archive',
+      targets, { archivedAt: new Date().toISOString() }, 'archive',
     );
     for (const row of plan.wallets) {
       const wallet = rawData.wallets.find((item) => item.id === row.id);
@@ -1123,8 +1198,7 @@ function App() {
           });
         });
       if (!targets.length) throw new Error('مفيش سجلات مؤرشفة ترجع.');
-      const { markRecords } = await import('./lib/firestoreData');
-      await markRecords(user.uid, targets, { archivedAt: null }, deviceId(), 'restore');
+      await markRecords(targets, { archivedAt: null }, 'restore');
       if (marker) {
         for (const saved of marker.wallets || []) {
           const wallet = rawData.wallets.find((item) => item.id === saved.id);
@@ -1243,9 +1317,9 @@ function App() {
   const restoreBackup = async (file) => {
     if (!file) return;
     await withBusy(async () => {
-      if (syncState !== 'synced') throw new Error('انتظر اكتمال المزامنة قبل الاسترجاع.');
+      if (!demoMode && syncState !== 'synced') throw new Error('انتظر اكتمال المزامنة قبل الاسترجاع.');
       const hasData = Object.values(rawData).some((list) => Array.isArray(list) && list.length > 0);
-      if (hasData) throw new Error('الاسترجاع متاح لحساب فارغ فقط؛ صدّر بيانات الحساب أولًا لتفادي استبدال أو تكرار السجلات.');
+      if (!demoMode && hasData) throw new Error('الاسترجاع متاح لحساب فارغ فقط؛ صدّر بيانات الحساب أولًا لتفادي استبدال أو تكرار السجلات.');
       const backup = JSON.parse(await file.text());
       if (backup.version !== 1 || !backup.data || typeof backup.data !== 'object') throw new Error('ملف النسخة الاحتياطية غير صالح.');
       const allowed = ['wallets', 'transactions', 'cards', 'cardTransactions', 'walletOpenings', 'cardOpenings', 'dailyClosings', 'cardClosings', 'auditLogs'];
@@ -1260,6 +1334,20 @@ function App() {
         }
       }
       const { saveBatch } = await import('./lib/firestoreData');
+      if (demoMode) {
+        setRawData((current) => {
+          const next = { ...current };
+          items.forEach(({ collectionName, id, fields }) => {
+            const list = next[collectionName] || [];
+            next[collectionName] = list.some((record) => record.id === id)
+              ? list.map((record) => (record.id === id ? { ...record, ...fields } : record))
+              : [...list, { ...fields, id }];
+          });
+          return next;
+        });
+        setNotice(`تم استرجاع ${items.length} سجلًا في العرض التجريبي.`);
+        return;
+      }
       await saveBatch(user.uid, items, deviceId());
       setNotice(`تم استرجاع ${items.length} سجلًا إلى الحساب.`);
     });
@@ -1306,16 +1394,16 @@ function App() {
     }
   };
 
-  if (!firebaseConfigured) {
+  if (!firebaseConfigured && !demoMode) {
     return <SetupRequired installAction={<PwaAction isIos={isIos} installed={installed} onInstall={promptInstall} />} />;
   }
-  if (!authReady) return <div className="loading-screen">جارٍ تحميل الحساب…</div>;
-  if (!user) return <>
-    <SignIn onSignIn={signIn} notice={notice} signingIn={signingIn} inAppBrowser={isInAppBrowser()} installAction={<PwaAction isIos={isIos} installed={installed} onInstall={promptInstall} />} />
+  if (!authReady && !demoMode) return <div className="loading-screen">جارٍ تحميل الحساب…</div>;
+  if (!user && !demoMode) return <>
+    <SignIn onSignIn={signIn} onDemo={startDemo} notice={notice} signingIn={signingIn} inAppBrowser={isInAppBrowser()} installAction={<PwaAction isIos={isIos} installed={installed} onInstall={promptInstall} />} />
     {updateAvailable && <UpdatePrompt onApply={applyUpdate} />}
     {showInstallHelp && <InstallHelpModal onClose={() => setShowInstallHelp(false)} />}
   </>;
-  if (pinLocked) return (
+  if (pinLocked && !demoMode) return (
     <div className="lock-screen">
       <form className="lock-card" onSubmit={unlock}>
         <div className="brand-mark"><LockKeyhole size={27} /></div>
@@ -1328,6 +1416,9 @@ function App() {
       </form>
     </div>
   );
+
+  // الحساب المعروض: بيانات وهمية في العرض التجريبي، وحساب Google الحقيقي بره.
+  const activeUser = demoMode ? DEMO_USER : user;
 
   const renderContent = () => {
     switch (page) {
@@ -1462,8 +1553,9 @@ function App() {
       case 'settings': return <SettingsPage
         backup={backup} lastBackupFile={lastBackupFile}
         darkMode={darkMode} setDarkMode={setDarkMode} onExport={exportBackup}
-        onRestoreFile={restoreBackup} user={user} onSignOut={() => signOut(auth)} onSetPin={setPin}
-        hasPin={Boolean(localStorage.getItem('masareef-pin-hash'))} onLock={() => setPinLocked(true)}
+        onRestoreFile={restoreBackup} user={activeUser} demo={demoMode}
+        onSignOut={demoMode ? exitDemo : () => signOut(auth)} onSetPin={setPin}
+        hasPin={!demoMode && Boolean(localStorage.getItem('masareef-pin-hash'))} onLock={() => setPinLocked(true)}
         onOpenReset={() => showModal('resetTest', null, { date: selectedDate })}
       />;
       case 'homeDetail': return <HomeDetailPage
@@ -1509,8 +1601,8 @@ function App() {
         </nav>
         <div className="sidebar-bottom">
           <button type="button" className={`profile-mini profile-button ${page === 'settings' ? 'profile-button-active' : ''}`} onClick={() => { setPage('settings'); setMenuOpen(false); }}>
-            <div className="avatar">{(user.displayName || 'م').slice(0, 1)}</div>
-            <div className="profile-copy"><strong>{user.displayName || 'حسابي'}</strong><small>{user.email}</small></div>
+            <div className="avatar">{(activeUser.displayName || 'م').slice(0, 1)}</div>
+            <div className="profile-copy"><strong>{activeUser.displayName || 'حسابي'}</strong><small>{activeUser.email}</small></div>
             <Settings size={17} />{backupDue && <span className="nav-dot" aria-label="نسخة احتياطية مطلوبة" />}
           </button>
         </div>
@@ -1518,15 +1610,20 @@ function App() {
       <div className="main-column">
         <header className="topbar">
           <button className="icon-button mobile-only" aria-label="فتح القائمة" onClick={() => setMenuOpen(true)}><Menu size={21} /></button>
-          <div><p className="eyebrow">{new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full' }).format(new Date(`${selectedDate}T12:00:00`))}</p><h1>{PAGE_TITLES[page] || NAV_ITEMS.find((item) => item.id === page)?.title || 'مصروفي'}</h1></div>
+          <div><p className="eyebrow">{new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full' }).format(new Date(`${selectedDate}T12:00:00`))}</p><h1>{page === 'sales' ? (salesTab === 'debts' ? 'الشكك' : 'المبيعات') : (PAGE_TITLES[page] || NAV_ITEMS.find((item) => item.id === page)?.title || 'مصروفي')}</h1></div>
           <div className="topbar-actions">
-            <SyncBadge state={syncState} />
+            <SyncBadge state={demoMode ? 'demo' : syncState} />
             {!installed && <PwaAction isIos={isIos} installed={installed} onInstall={promptInstall} compact />}
             {updateAvailable && <button className="button button-update" onClick={applyUpdate}><Download size={15} /> تحديث جاهز</button>}
             <button className="icon-button" aria-label={darkMode ? 'الوضع الفاتح' : 'الوضع الليلي'} onClick={() => setDarkMode(!darkMode)}>{darkMode ? <Sun size={19} /> : <Moon size={19} />}</button>
-            <button className="avatar top-avatar" title={user.displayName || ''} onClick={() => setPage('settings')}>{(user.displayName || 'م').slice(0, 1)}</button>
+            <button className="avatar top-avatar" title={activeUser.displayName || ''} onClick={() => setPage('settings')}>{(activeUser.displayName || 'م').slice(0, 1)}</button>
           </div>
         </header>
+        {demoMode && <div className="demo-banner" role="status">
+          <span className="demo-badge">عرض تجريبي</span>
+          <p>كل الأرقام هنا <b>بيانات وهمية</b> للتجربة — مفيش أي حساب أو بيانات حقيقية.</p>
+          <button type="button" className="button button-outline demo-banner-exit" onClick={exitDemo}><LogOut size={15} /> تسجيل الدخول</button>
+        </div>}
         {notice && <div className="notice" role="status"><CircleAlert size={18} /><span>{notice}</span><button aria-label="إغلاق التنبيه" onClick={() => setNotice('')}><X size={17} /></button></div>}
         {updateAvailable && <UpdatePrompt onApply={applyUpdate} />}
         <main className="page-content">{renderContent()}</main>
@@ -1556,7 +1653,7 @@ function SetupRequired({ installAction }) {
   </div></div>;
 }
 
-function SignIn({ onSignIn, notice, installAction, signingIn = false, inAppBrowser = false }) {
+function SignIn({ onSignIn, notice, installAction, signingIn = false, inAppBrowser = false, onDemo }) {
   return <div className="auth-page"><div className="auth-card">
     <div className="brand-mark"><Wallet size={27} /></div><h1>أهلاً بك في مصروفي</h1>
     <p>تابع محافظك وعملياتك اليومية بأمان، مع مزامنة بين أجهزتك.</p>
@@ -1564,6 +1661,11 @@ function SignIn({ onSignIn, notice, installAction, signingIn = false, inAppBrows
     {inAppBrowser && <p className="warning-text">إنت فاتح اللينك جوه تطبيق (تيليجرام أو واتساب). افتحه في كروم أو سفاري الأول عشان تسجيل الدخول بجوجل يكمّل.</p>}
     <button className="button button-primary full-width" disabled={signingIn} onClick={onSignIn}><GoogleMark /> {signingIn ? 'جارٍ تسجيل الدخول…' : 'الدخول باستخدام Google'}</button>
     <small className="privacy-note"><ShieldCheck size={15} /> بياناتك خاصة بحسابك ولا يطلع عليها غيرك.</small>
+    {onDemo && <>
+      <div className="auth-divider"><span>أو</span></div>
+      <button type="button" className="button button-outline full-width demo-entry" onClick={onDemo}><Boxes size={17} /> استكشاف العرض التجريبي</button>
+      <small className="privacy-note demo-note"><CircleAlert size={14} /> عرض ببيانات وهمية — من غير تسجيل دخول.</small>
+    </>}
     {installAction}
   </div></div>;
 }
@@ -1594,12 +1696,13 @@ function UpdatePrompt({ onApply }) {
 }
 
 function SyncBadge({ state }) {
-  const text = state === 'synced' ? 'متزامن'
+  const text = state === 'demo' ? 'عرض تجريبي'
+    : state === 'synced' ? 'متزامن'
     : state === 'pending-offline' ? 'أوفلاين · لسه مترفعش'
       : state === 'pending' ? 'لسه مترفعش'
         : state === 'syncing' ? 'جارٍ المزامنة'
           : state === 'error' ? 'تعذرت المزامنة' : 'أوفلاين';
-  return <span className={`sync-badge sync-${state}`} title={state === 'offline' ? 'البيانات المعروضة من التخزين المحلي وقد تحتاج اتصالًا للمزامنة' : ''}><i />{text}</span>;
+  return <span className={`sync-badge sync-${state}`} title={state === 'demo' ? 'وضع العرض: بيانات وهمية محلية، مفيش أي مزامنة' : state === 'offline' ? 'البيانات المعروضة من التخزين المحلي وقد تحتاج اتصالًا للمزامنة' : ''}><i />{text}</span>;
 }
 
 function SuppliersPage({ suppliers, operations, wallets, selectedDate, busy, onSupply, onReceive, openSignal = 0 }) {
@@ -2948,7 +3051,7 @@ function formatTimestamp(timestamp) {
   return 'وقت غير متاح';
 }
 
-function SettingsPage({ backup, lastBackupFile, darkMode, setDarkMode, onExport, onRestoreFile, user, onSignOut, onSetPin, hasPin, onLock, onOpenReset }) {
+function SettingsPage({ backup, lastBackupFile, darkMode, setDarkMode, onExport, onRestoreFile, user, onSignOut, onSetPin, hasPin, onLock, onOpenReset, demo = false }) {
   const [pin, setPinValue] = useState('');
   const [pinConfirmation, setPinConfirmation] = useState('');
   const [pinMessage, setPinMessage] = useState('');
@@ -2956,12 +3059,12 @@ function SettingsPage({ backup, lastBackupFile, darkMode, setDarkMode, onExport,
     <div className="section-heading"><div><span className="section-kicker">تفضيلات وحماية</span><h2>الإعدادات والنسخ الاحتياطي</h2></div></div>
     <section className="settings-card"><div className="settings-item"><div className="settings-icon"><Moon size={19} /></div><div><strong>الوضع الليلي</strong><small>تفضيل محفوظ على هذا الجهاز.</small></div><button className={`toggle ${darkMode ? 'toggle-on' : ''}`} aria-label="تبديل الوضع الليلي" onClick={() => setDarkMode(!darkMode)}><span /></button></div>
       <div className="settings-item"><div className="settings-icon"><LockKeyhole size={19} /></div><div><strong>قفل برقم سري</strong><small>{hasPin ? 'مفعّل على هذا الجهاز فقط.' : 'رقم سري محلي؛ لا يستبدل حماية حساب Google.'}</small></div></div>
-      <form className="pin-form" onSubmit={async (event) => { event.preventDefault(); try { if (pin !== pinConfirmation) throw new Error('الرقمان السريان غير متطابقين.'); await onSetPin(pin); setPinValue(''); setPinConfirmation(''); setPinMessage('تم تحديث قفل هذا الجهاز.'); } catch (error) { setPinMessage(error.message); } }}>
-        <input type="password" inputMode="numeric" minLength="4" maxLength="6" placeholder="رقم سري من 4 إلى 6 أرقام" value={pin} onChange={(event) => setPinValue(event.target.value)} />
+      {!demo && <form className="pin-form" onSubmit={async (event) => { event.preventDefault(); try { if (pin !== pinConfirmation) throw new Error('الرقمان السريان غير متطابقين.'); await onSetPin(pin); setPinValue(''); setPinConfirmation(''); setPinMessage('تم تحديث قفل هذا الجهاز.'); } catch (error) { setPinMessage(error.message); } }}>        <input type="password" inputMode="numeric" minLength="4" maxLength="6" placeholder="رقم سري من 4 إلى 6 أرقام" value={pin} onChange={(event) => setPinValue(event.target.value)} />
         <input type="password" inputMode="numeric" minLength="4" maxLength="6" placeholder="تأكيد الرقم السري" value={pinConfirmation} onChange={(event) => setPinConfirmation(event.target.value)} />
         <button className="button button-outline">حفظ الرقم السري</button>{pinMessage && <small>{pinMessage}</small>}
-      </form>
-      {hasPin && <button className="button button-outline" onClick={onLock}><LockKeyhole size={16} /> قفل التطبيق الآن</button>}
+      </form>}
+      {demo && <p className="muted-text">قفل الرقم السري متاح في الحساب الحقيقي بس، لأن العرض التجريبي مالوش حساب.</p>}
+      {!demo && hasPin && <button className="button button-outline" onClick={onLock}><LockKeyhole size={16} /> قفل التطبيق الآن</button>}
     </section>
     <section className="settings-card">
       <div className="section-heading"><div><span className="section-kicker">حماية بياناتك</span><h3>نسخة احتياطية</h3></div></div>
@@ -2983,7 +3086,7 @@ function SettingsPage({ backup, lastBackupFile, darkMode, setDarkMode, onExport,
       </div>
       <p className="warning-text">مفيش حذف نهائي: كل حاجة بتتحول للأرشيف وتقدر ترجعها من «السلة والسجل».</p>
     </section>
-    <section className="settings-card"><div className="settings-item"><div className="avatar">{(user.displayName || 'م').slice(0, 1)}</div><div><strong>{user.displayName}</strong><small>{user.email}</small></div><button className="button button-quiet" onClick={onSignOut}><LogOut size={17} /> تسجيل الخروج</button></div></section>
+    <section className="settings-card"><div className="settings-item"><div className="avatar">{(user.displayName || 'م').slice(0, 1)}</div><div><strong>{user.displayName}</strong><small>{demo ? 'بيانات وهمية — مفيش حساب حقيقي مربوط' : user.email}</small></div><button className="button button-quiet" onClick={onSignOut}><LogOut size={17} /> {demo ? 'خروج من العرض التجريبي' : 'تسجيل الخروج'}</button></div></section>
   </div>;
 }
 
