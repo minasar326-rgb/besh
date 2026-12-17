@@ -887,3 +887,6 @@ button.hd-row { cursor: pointer; }
 .notice-ok { border-color: #bfe6cd; background: #e9f7ee; color: #15834e; }
 .notice-warn { border-color: #f0d99f; background: #fff9e9; color: #6c5522; }
 .dark .notice-ok { background: #16301f; border-color: #2f6b45; color: #9fe0b8; }
+
+/* صف المحفظة في الرئيسية: الاسم مايتقسمش على سطرين لو السطر الصغير طال. */
+.hd-row-t strong { white-space: nowrap; }

@@ -2349,7 +2349,7 @@ function HomePage({
             <span className="hd-row-t"><strong>{row.name}</strong><small>اتسلّم منها {arabicDigits(row.deliveredCount)} · {amount(row.deliveredCents)}</small></span>
             <span className="hd-row-end">
               <strong className="hd-row-val">{amount(row.closingCents)}</strong>
-              <small>بداية اليوم {amount(row.balanceCents)} · فاضل بعد اللي لسه ما استلموش {amount(row.leftCents)}</small>
+              <small>بداية {amount(row.balanceCents)} · متاح {amount(row.leftCents)}</small>
             </span>
           </button>)}
         </div>
