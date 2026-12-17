@@ -327,6 +327,29 @@ export function buildDemoData(today) {
     debtId,
     deletedAt: null,
   });
+  // مبيعات النهاردة: كام عملية عشان شاشة المبيعات تبان حيّة.
+  const todaySales = [
+    { time: '09:55', item: SALE_ITEMS[4], amount: 320, profit: 16 },
+    { time: '12:30', item: SALE_ITEMS[3], amount: 750, profit: 45 },
+    { time: '15:10', item: SALE_ITEMS[2], amount: 480, profit: 28 },
+  ];
+  todaySales.forEach((row, index) => {
+    dailyClosings.push({
+      id: `demo-sale-today-${index}`,
+      walletId: '__sale__',
+      date: today,
+      time: row.time,
+      actualBalanceCents: 0,
+      item: row.item,
+      amountCents: egp(row.amount),
+      profitCents: egp(row.profit),
+      paymentKind: 'cash',
+      customer: '',
+      note: '',
+      debtId: null,
+      deletedAt: null,
+    });
+  });
   dailyClosings.push({
     id: 'demo-sale-3',
     walletId: '__sale__',
